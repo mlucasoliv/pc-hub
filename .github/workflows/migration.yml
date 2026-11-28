@@ -1,6 +1,8 @@
 name: Migracao da v1.0 instalada
 
 on:
+  push:
+    branches: ['v1.*']
   workflow_dispatch:
     inputs:
       target:
@@ -31,7 +33,7 @@ jobs:
           # a v1.0 procura atualizacao na branch configurada
           $cfgPath = Join-Path $root 'app\config.json'
           $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
-          $cfg.branch = '${{ inputs.target }}'
+          $cfg.branch = '${{ inputs.target || github.ref_name }}'
           $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding UTF8
 
           # abre como o atalho antigo abre: Launcher.ps1 da v1.0
