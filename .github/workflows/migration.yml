@@ -1,0 +1,62 @@
+name: Migracao da v1.0 instalada
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Branch que a v1.0 instalada vai baixar como atualizacao'
+        required: true
+        default: 'main'
+
+jobs:
+  migrate:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Instala a v1.0 e simula a atualizacao automatica
+        shell: powershell
+        env:
+          PCHUB_NO_LAUNCH: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # instalador e codigo da v1.0 (commit feb98a5)
+          $old = 'feb98a5a61699fd53a7d0841acf8f34b81a23118'
+          $src = (Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/${{ github.repository }}/$old/install.ps1").Content
+          $src = $src -replace "\`$Branch = 'main'", "`$Branch = '$old'"
+          Invoke-Expression $src
+          $root = Join-Path $env:LOCALAPPDATA 'PCHub'
+          if (Test-Path (Join-Path $root 'PCHub.exe')) { throw 'a v1.0 nao deveria ter exe' }
+          Write-Host 'v1.0 instalada (atalho pelo PowerShell)'
+
+          # a v1.0 procura atualizacao na branch configurada
+          $cfgPath = Join-Path $root 'app\config.json'
+          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+          $cfg.branch = '${{ inputs.target }}'
+          $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding UTF8
+
+          # abre como o atalho antigo abre: Launcher.ps1 da v1.0
+          $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $p = Start-Process $ps -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-File',"`"$root\app\Launcher.ps1`"") -PassThru
+          $exe = Join-Path $root 'PCHub.exe'
+          $deadline = (Get-Date).AddSeconds(150)
+          while ((Get-Date) -lt $deadline -and -not ((Test-Path $exe) -and (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PCHub'))) { Start-Sleep 3 }
+          Start-Sleep 5
+          Get-Content (Join-Path $root 'data\pchub.log') | Select-Object -Last 25
+          try { Stop-Process -Id $p.Id -Force } catch {}
+
+          if (-not (Test-Path $exe)) { throw 'a atualizacao nao gerou o PCHub.exe' }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($lnk in (Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Hub.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'PC Hub.lnk')) {
+            $t = $sh.CreateShortcut($lnk).TargetPath
+            Write-Host "$lnk -> $t"
+            if ($t -ne $exe) { throw "atalho antigo nao foi trocado para o exe: $lnk" }
+          }
+          $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PCHub'
+          Write-Host "Aplicativos instalados: $($reg.DisplayName) $($reg.DisplayVersion)"
+          $state = Get-Content (Join-Path $root 'data\state.json') -Raw | ConvertFrom-Json
+          Write-Host "versao instalada agora: $($state.sha) - $($state.message)"
+
+          # e o novo atalho abre a versao nova
+          $p2 = Start-Process -FilePath $exe -ArgumentList '--selftest','--no-update' -PassThru -Wait
+          if ($p2.ExitCode -ne 0) { throw 'o PCHub.exe nao abriu depois da migracao' }
+          Write-Host 'migracao ok'
