@@ -179,6 +179,12 @@
       </Setter>
     </Style>
 
+    <!-- ===== Abas: o conteúdo herda a cor do TabItem, que no tema do Windows é preta ===== -->
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#E7EAF0"/>
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+
     <!-- ===== Campo de texto ===== -->
     <Style x:Key="Input" TargetType="TextBox">
       <Setter Property="Background" Value="#11141A"/>
