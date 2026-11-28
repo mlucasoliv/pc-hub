@@ -178,6 +178,28 @@
       </Setter>
     </Style>
 
+    <!-- ===== Campo de texto ===== -->
+    <Style x:Key="Input" TargetType="TextBox">
+      <Setter Property="Background" Value="#11141A"/>
+      <Setter Property="Foreground" Value="#E7EAF0"/>
+      <Setter Property="CaretBrush" Value="#E7EAF0"/>
+      <Setter Property="BorderBrush" Value="#2A3040"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="12,9"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#7C6CFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- ===== Barra de progresso ===== -->
     <Style TargetType="ProgressBar">
       <Setter Property="Height" Value="6"/>
@@ -277,9 +299,10 @@
 
         <StackPanel>
           <RadioButton x:Name="NavDash" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE80F;" Content="Painel" IsChecked="True"/>
-          <RadioButton x:Name="NavClean" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE74D;" Content="Limpeza"/>
+          <RadioButton x:Name="NavClean" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE75C;" Content="Limpeza"/>
           <RadioButton x:Name="NavTweaks" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE945;" Content="Otimizações"/>
           <RadioButton x:Name="NavStartup" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE7E8;" Content="Inicialização"/>
+          <RadioButton x:Name="NavUninstall" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE74D;" Content="Desinstalar"/>
           <RadioButton x:Name="NavTools" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE90F;" Content="Ferramentas"/>
           <RadioButton x:Name="NavUpdate" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE895;" Content="Atualização"/>
         </StackPanel>
@@ -544,6 +567,84 @@
           </Grid>
         </TabItem>
 
+        <!-- ================================================= DESINSTALAR -->
+        <TabItem>
+          <Grid Margin="32,26,32,24">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,16">
+              <Button x:Name="BtnUninstRefresh" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Atualizar lista" VerticalAlignment="Center"/>
+              <StackPanel Margin="0,0,20,0">
+                <TextBlock Text="Desinstalar" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Remove programas e jogos (inclusive os da Steam) e depois procura o que o desinstalador deixou para trás: pastas, atalhos e registro. As pastas vão para a Lixeira e o registro ganha backup, então dá para voltar atrás." Style="{StaticResource PageSub}"/>
+              </StackPanel>
+            </DockPanel>
+
+            <Grid Grid.Row="1" Margin="0,0,0,14">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid>
+                <TextBox x:Name="UninstSearch" Style="{StaticResource Input}"/>
+                <TextBlock x:Name="UninstSearchHint" Text="Buscar programa ou jogo..." Foreground="#6B7488" Margin="15,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              </Grid>
+              <TextBlock x:Name="UninstCount" Grid.Column="1" Text="" Foreground="#8C95A8" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            </Grid>
+
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="UninstList" Margin="0,0,6,0">
+                <TextBlock Text="Carregando programas..." Foreground="#6B7488"/>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- Sobras (aparece por cima da lista) -->
+            <Border x:Name="LeftoverPanel" Grid.Row="1" Grid.RowSpan="2" Style="{StaticResource Card}" Visibility="Collapsed">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel>
+                  <TextBlock x:Name="LeftoverTitle" Text="Sobras" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="LeftoverStatus" Text="" Foreground="#B9AFFF" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                </StackPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel x:Name="LeftoverList" Margin="0,0,6,0"/>
+                </ScrollViewer>
+                <DockPanel Grid.Row="2" Margin="0,14,0,0">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="BtnLeftoverScan" Style="{StaticResource Btn}" Content="Procurar de novo" Margin="0,0,10,0"/>
+                    <Button x:Name="BtnLeftoverDelete" Style="{StaticResource BtnAccent}" Content="Remover selecionadas"/>
+                  </StackPanel>
+                  <Button x:Name="BtnLeftoverBack" Style="{StaticResource Btn}" Content="Voltar para a lista" HorizontalAlignment="Left"/>
+                </DockPanel>
+              </Grid>
+            </Border>
+
+            <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,14,0,0" Padding="20,14">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Já desinstalou e sobrou lixo?" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <Grid Grid.Column="1">
+                  <TextBox x:Name="LeftoverNameBox" Style="{StaticResource Input}"/>
+                  <TextBlock x:Name="LeftoverNameHint" Text="Nome do programa ou jogo (ex.: Cyberpunk 2077)" Foreground="#6B7488" Margin="15,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
+                <Button x:Name="BtnLeftoverByName" Grid.Column="2" Style="{StaticResource Btn}" Content="Procurar sobras" Margin="12,0,0,0"/>
+              </Grid>
+            </Border>
+          </Grid>
+        </TabItem>
+
         <!-- ================================================= FERRAMENTAS -->
         <TabItem>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -606,6 +707,16 @@
                     <Button x:Name="BtnApplyUpdate" Style="{StaticResource BtnAccent}" Content="Atualizar e reabrir" IsEnabled="False"/>
                   </StackPanel>
                 </Grid>
+              </Border>
+
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <DockPanel>
+                  <Button x:Name="BtnUninstallHub" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Desinstalar o PC Hub" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,20,0">
+                    <TextBlock Text="Programa instalado" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtInstallInfo" Text="" Foreground="#8C95A8" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </DockPanel>
               </Border>
 
               <Border Style="{StaticResource Card}" Margin="0,16,0,0">

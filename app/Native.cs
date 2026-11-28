@@ -108,6 +108,68 @@ namespace PCHub
             return SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4);
         }
 
+        // ------------------------------------------------------------------ Send to Recycle Bin
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCT64
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            [MarshalAs(UnmanagedType.LPWStr)] public string lpszProgressTitle;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+        private struct SHFILEOPSTRUCT32
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            [MarshalAs(UnmanagedType.LPWStr)] public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+        private static extern int SHFileOperation64(ref SHFILEOPSTRUCT64 op);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+        private static extern int SHFileOperation32(ref SHFILEOPSTRUCT32 op);
+
+        /// <summary>Moves a file or folder to the Recycle Bin. 0 = ok, -1 = cancelled by the user.
+        /// If the item is too big for the bin, Windows asks before deleting it for good (FOF_WANTNUKEWARNING).</summary>
+        public static int RecycleDelete(string path)
+        {
+            // FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING
+            ushort flags = 0x0004 | 0x0010 | 0x0040 | 0x0400 | 0x4000;
+            string from = path.TrimEnd('\\') + "\0";
+            if (IntPtr.Size == 8)
+            {
+                SHFILEOPSTRUCT64 op = new SHFILEOPSTRUCT64();
+                op.wFunc = 3; // FO_DELETE
+                op.pFrom = from;
+                op.fFlags = flags;
+                int r = SHFileOperation64(ref op);
+                if (r == 0 && op.fAnyOperationsAborted) return -1;
+                return r;
+            }
+            else
+            {
+                SHFILEOPSTRUCT32 op = new SHFILEOPSTRUCT32();
+                op.wFunc = 3;
+                op.pFrom = from;
+                op.fFlags = flags;
+                int r = SHFileOperation32(ref op);
+                if (r == 0 && op.fAnyOperationsAborted) return -1;
+                return r;
+            }
+        }
+
         // ------------------------------------------------------------------ Measure / clean folders
         // Safety rules:
         //  * never follows junctions or symbolic links (reparse points are skipped, not entered, not deleted)

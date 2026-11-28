@@ -12,7 +12,7 @@ Abra o **PowerShell** (menu Iniciar → digite `powershell` → Enter) e cole:
 irm https://raw.githubusercontent.com/mlucasoliv/pc-hub/main/install.ps1 | iex
 ```
 
-Isso instala em `%LOCALAPPDATA%\PCHub`, cria o atalho **PC Hub** na Área de Trabalho e no menu Iniciar e abre o programa (o Windows pede permissão de administrador, que ele precisa para limpar pastas do sistema e aplicar ajustes).
+Isso instala em `%LOCALAPPDATA%\PCHub` como um programa normal: gera o `PCHub.exe` (com ícone próprio, sem janela do PowerShell), cria o atalho **PC Hub** na Área de Trabalho e no menu Iniciar (dá para fixar na barra de tarefas) e registra em **Configurações › Aplicativos**, de onde também dá para desinstalar. O Windows pede permissão de administrador ao abrir, porque o app limpa pastas do sistema e aplica ajustes.
 
 ## O que tem
 
@@ -22,6 +22,7 @@ Isso instala em `%LOCALAPPDATA%\PCHub`, cria o atalho **PC Hub** na Área de Tra
 | **Limpeza** | Analisa e limpa temporários, cache do Windows Update, navegadores, Discord/Steam/Spotify/Epic, instaladores antigos de driver, dumps, shaders, Lixeira e WinSxS. |
 | **Otimizações** | Interruptores para cada ajuste, com o que ele faz e se precisa reiniciar. |
 | **Inicialização** | Liga e desliga programas que abrem com o Windows (igual ao Gerenciador de Tarefas). |
+| **Desinstalar** | Lista programas e jogos (inclusive da Steam), roda o desinstalador e depois procura as sobras: pasta de instalação, AppData, LocalLow, ProgramData, saves, atalhos, cache de shaders da Steam e chaves de registro. |
 | **Ferramentas** | Ponto de restauração, SFC, DISM, TRIM, DNS, reiniciar Explorer, atualizar programas (winget), atalhos úteis e o log. |
 | **Atualização** | Versão instalada, histórico de versões e preferências. |
 
@@ -29,6 +30,7 @@ Isso instala em `%LOCALAPPDATA%\PCHub`, cria o atalho **PC Hub** na Área de Tra
 
 - **Limpeza**: apaga só o conteúdo das pastas listadas, nunca segue atalhos/junções, pula arquivos em uso e, nas pastas temporárias, só apaga o que tem mais de 24 horas. Não mexe em documentos, fotos, jogos, senhas, histórico ou Downloads.
 - **Ajustes**: antes de mudar o registro, o valor original vai para `%LOCALAPPDATA%\PCHub\data\backup.json`; desligar o interruptor devolve exatamente o que estava antes. Antes da primeira mudança de cada sessão é criado um ponto de restauração do Windows.
+- **Desinstalador**: só conta como sobra o que tem exatamente o nome do programa (ou fica dentro da pasta da editora com esse nome). Nomes genéricos e nomes usados por outro programa instalado ficam de fora, e pastas do sistema ou de outros programas nunca entram. Pastas vão para a **Lixeira**; chaves de registro são exportadas para `data\backups` antes de apagar. Saves vêm desmarcados, e se o programa ainda aparece como instalado (desinstalação cancelada), nada vem marcado.
 - **Ficou de fora de propósito**: limpar Prefetch (deixa os programas abrindo mais devagar), apagar logs de eventos, desligar o Windows Defender ou a integridade de memória sozinho, "tweaks" de rede que não têm efeito real.
 
 ## Temperatura da CPU
@@ -43,21 +45,18 @@ A temperatura da placa de vídeo vem do `nvidia-smi`, que já vem com o driver d
 2. O GitHub Actions roda os testes num Windows de verdade (`tests/Validate.ps1`): sintaxe, interface, limpeza numa pasta de teste, aplicar e desfazer cada ajuste.
 3. No PC, o atalho abre o `Launcher.ps1`, que compara o commit instalado com o último do GitHub e baixa a versão nova antes de abrir a janela.
 
-## Desinstalar
+## Desinstalar o PC Hub
 
-1. Na aba Otimizações, desligue os ajustes que quiser desfazer (eles ficam como estão se você só apagar o programa).
-2. Se instalou o sensor, clique em **Remover** em Ferramentas.
-3. No PowerShell:
-
-```powershell
-Remove-Item "$env:LOCALAPPDATA\PCHub" -Recurse -Force; Remove-Item "$([Environment]::GetFolderPath('Desktop'))\PC Hub.lnk", "$([Environment]::GetFolderPath('Programs'))\PC Hub.lnk" -ErrorAction SilentlyContinue
-```
+Em **Configurações › Aplicativos › PC Hub › Desinstalar** (ou no botão da aba Atualização). Ele pergunta se você quer desfazer as otimizações e remover o driver do sensor, e depois apaga a pasta, os atalhos e a entrada.
 
 ## Estrutura
 
 ```
 install.ps1          instalador de uma linha (só ASCII)
-app/Launcher.ps1     pede admin, atualiza e abre
+app/HubLauncher.cs   código do PCHub.exe (compilado no próprio PC na instalação)
+app/Launcher.ps1     pede admin, atualiza e abre (roda dentro do PCHub.exe)
+app/Setup.ps1        PCHub.exe, atalhos, Configurações > Aplicativos, desinstalação do PC Hub
+app/Uninstaller.ps1  desinstalador completo de programas e busca de sobras
 app/PCHub.ps1        janela e lógica da interface
 app/UI.xaml          layout (WPF)
 app/Core.ps1         log, registro com backup, atualização, ponto de restauração

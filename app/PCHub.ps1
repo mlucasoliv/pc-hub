@@ -10,7 +10,11 @@ $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.e
 # ------------------------------------------------------------------ administrador + STA
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    try { Start-Process -FilePath $PsExe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $PSCommandPath)) } catch {}
+    $exe = Join-Path (Split-Path -Parent $AppDir) 'PCHub.exe'
+    try {
+        if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ArgumentList '--no-update' }
+        else { Start-Process -FilePath $PsExe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $PSCommandPath)) }
+    } catch {}
     return
 }
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
@@ -22,6 +26,8 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
 . (Join-Path $AppDir 'System.ps1')
 . (Join-Path $AppDir 'Cleanup.ps1')
 . (Join-Path $AppDir 'Tweaks.ps1')
+. (Join-Path $AppDir 'Setup.ps1')
+. (Join-Path $AppDir 'Uninstaller.ps1')
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 
@@ -106,6 +112,8 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $HubAppDirArg 'System.ps1')
 . (Join-Path $HubAppDirArg 'Cleanup.ps1')
 . (Join-Path $HubAppDirArg 'Tweaks.ps1')
+. (Join-Path $HubAppDirArg 'Setup.ps1')
+. (Join-Path $HubAppDirArg 'Uninstaller.ps1')
 Import-HubNative
 '@
 
@@ -971,9 +979,247 @@ function Start-ApplyUpdate {
             return
         }
         $script:Restarting = $true
-        Start-Process -FilePath $PsExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f (Join-Path $AppDir 'Launcher.ps1')), '-NoUpdate')
+        Start-HubLauncher '--no-update'
         $Window.Close()
     }
+}
+
+# Abre o PC Hub de novo (ou a desinstalação) pelo PCHub.exe; sem ele, pelo PowerShell.
+function Start-HubLauncher([string]$Flag) {
+    $exe = Get-HubExePath
+    if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ArgumentList $Flag; return }
+    $psFlag = @{ '--no-update' = '-NoUpdate'; '--uninstall' = '-Uninstall' }[$Flag]
+    Start-Process -FilePath $PsExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f (Join-Path $AppDir 'Launcher.ps1')), $psFlag)
+}
+
+function Update-InstallInfo {
+    if (Test-HubStandardInstall) {
+        $how = $(if (Test-Path -LiteralPath (Get-HubExePath)) { 'Abre pelo atalho próprio (menu Iniciar e Área de Trabalho, dá para fixar na barra de tarefas) e aparece em Configurações > Aplicativos, onde também dá para desinstalar.' } else { 'Preparando o atalho próprio...' })
+        $UI.TxtInstallInfo.Text = ('Instalado em {0}. {1}' -f $HubRoot, $how)
+        $UI.BtnUninstallHub.IsEnabled = $true
+    } else {
+        $UI.TxtInstallInfo.Text = ('Rodando de uma cópia em {0} (não instalada).' -f $HubRoot)
+        $UI.BtnUninstallHub.IsEnabled = $false
+    }
+}
+
+# ------------------------------------------------------------------ desinstalar programas
+$script:UninstRows = New-Object System.Collections.ArrayList
+$script:LeftoverRows = New-Object System.Collections.ArrayList
+$script:LeftoverCtx = $null
+
+function Start-UninstList {
+    $UI.UninstList.Children.Clear()
+    [void]$UI.UninstList.Children.Add((New-Xaml "<TextBlock $NS Text='Carregando programas...' Foreground='#6B7488'/>"))
+    Start-HubJob -Name '_programs' -Script { Get-InstalledPrograms } -OnDone {
+        param($out)
+        Build-UninstList @($out | Where-Object { $_ })
+    }
+}
+
+function Build-UninstList($Programs) {
+    $UI.UninstList.Children.Clear()
+    $script:UninstRows.Clear()
+    foreach ($p in $Programs) {
+        $sub = @()
+        if ($p.Publisher) { $sub += $p.Publisher }
+        if ($p.Version) { $sub += ('versão ' + $p.Version) }
+        if ($p.InstallDate -match '^(\d{4})(\d{2})(\d{2})$') { $sub += ('instalado em {0}/{1}/{2}' -f $Matches[3], $Matches[2], $Matches[1]) }
+        if ($p.SteamAppId) {
+            $badge = '<TextBlock Text="&#xE7FC;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="#6EE7B7" HorizontalAlignment="Center" VerticalAlignment="Center"/>'
+            $tag = '<Border Background="#1E3A2F" CornerRadius="6" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center"><TextBlock Text="Steam" FontSize="11" Foreground="#6EE7B7"/></Border>'
+        } else {
+            $badge = '<TextBlock Text="' + (Esc ($p.Name.Substring(0, 1).ToUpper())) + '" FontSize="15" FontWeight="SemiBold" Foreground="#B9AFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>'
+            $tag = ''
+        }
+        $size = $(if ($p.SizeBytes -gt 0) { Format-Bytes $p.SizeBytes } else { '' })
+        $x = @"
+<Border $NS Style="{DynamicResource Card}" Padding="16,12" Margin="0,0,0,8">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Width="36" Height="36" CornerRadius="10" Background="#222739" HorizontalAlignment="Left">$badge</Border>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="$(Esc $p.Name)" FontSize="14" FontWeight="SemiBold" Foreground="#E7EAF0" TextTrimming="CharacterEllipsis"/>
+        $tag
+      </StackPanel>
+      <TextBlock Text="$(Esc ($sub -join '  ·  '))" Foreground="#8C95A8" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock x:Name="Size" Grid.Column="2" Text="$(Esc $size)" Foreground="#AEB6C8" VerticalAlignment="Center" Margin="12,0,16,0"/>
+    <Button x:Name="Btn" Grid.Column="3" Style="{DynamicResource BtnSmall}" Content="Desinstalar" VerticalAlignment="Center"/>
+  </Grid>
+</Border>
+"@
+        $row = New-Xaml $x
+        $btn = $row.FindName('Btn')
+        $btn.Tag = $p
+        $btn.Add_Click({ param($sender, $e) Start-ProgramUninstall $sender.Tag })
+        [void]$script:UninstRows.Add([pscustomobject]@{ Row = $row; Program = $p; Size = $row.FindName('Size'); Search = ($p.Name + ' ' + $p.Publisher).ToLowerInvariant() })
+        [void]$UI.UninstList.Children.Add($row)
+    }
+    Update-UninstFilter
+
+    # tamanho de quem não informa (jogos da Steam, por exemplo)
+    $need = @($Programs | Where-Object { $_.SizeBytes -le 0 -and $_.InstallLocation } | ForEach-Object { [pscustomobject]@{ RegPath = $_.RegPath; Loc = $_.InstallLocation } })
+    if ($need.Count -gt 0) {
+        Start-HubJob -Name '_sizes' -ArgList @(, $need) -Script {
+            $prot = Get-ProtectedPaths
+            foreach ($n in @($BgArgs[0])) {
+                if ((Test-Path -LiteralPath $n.Loc) -and (Test-SafeLeftoverPath $n.Loc $prot @())) {
+                    [pscustomobject]@{ RegPath = $n.RegPath; Bytes = [double]([PCHub.Native]::Measure($n.Loc, '*', 0, $true).Bytes) }
+                }
+            }
+        } -OnDone {
+            param($out)
+            $map = @{}
+            foreach ($o in @($out)) { if ($o) { $map[[string]$o.RegPath] = [double]$o.Bytes } }
+            foreach ($r in $script:UninstRows) {
+                $k = [string]$r.Program.RegPath
+                if ($map.ContainsKey($k) -and $map[$k] -gt 0) { $r.Size.Text = Format-Bytes $map[$k] }
+            }
+        }
+    }
+}
+
+function Update-UninstFilter {
+    $q = ([string]$UI.UninstSearch.Text).Trim().ToLowerInvariant()
+    $UI.UninstSearchHint.Visibility = $(if ($UI.UninstSearch.Text) { 'Collapsed' } else { 'Visible' })
+    $n = 0
+    foreach ($r in $script:UninstRows) {
+        $show = (-not $q) -or $r.Search.Contains($q)
+        $r.Row.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
+        if ($show) { $n++ }
+    }
+    $UI.UninstCount.Text = $(if ($q) { '{0} de {1}' -f $n, $script:UninstRows.Count } else { '{0} programas' -f $script:UninstRows.Count })
+}
+
+function Set-LeftoverButtons([bool]$On) {
+    $UI.BtnLeftoverScan.IsEnabled = $On
+    $UI.BtnLeftoverBack.IsEnabled = $On
+    $UI.BtnLeftoverDelete.IsEnabled = $On -and (@($script:LeftoverRows | Where-Object { $_.Chk.IsChecked }).Count -gt 0)
+}
+
+function Show-LeftoverPanel($Program, [string]$Title) {
+    $script:LeftoverCtx = @{ Program = $Program; Missing = $false }
+    $script:LeftoverRows.Clear()
+    $UI.LeftoverList.Children.Clear()
+    $UI.LeftoverTitle.Text = $Title
+    $UI.LeftoverStatus.Text = ''
+    $UI.LeftoverPanel.Visibility = 'Visible'
+}
+
+function Start-ProgramUninstall($P) {
+    if (Test-ExclusiveRunning) { Show-Info 'Espere a tarefa atual terminar.'; return }
+    if (-not (Test-UninstallerPresent $P)) {
+        if (-not (Confirm-Action ("O desinstalador de $($P.Name) não existe mais (a pasta foi apagada na mão?).`n`nQuer procurar e remover o que sobrou, incluindo a entrada na lista de programas?"))) { return }
+        Show-LeftoverPanel $P ('Sobras de ' + $P.Name)
+        $script:LeftoverCtx.Missing = $true
+        Start-LeftoverScan
+        return
+    }
+    $how = $(if ($P.SteamAppId) { 'O Steam vai pedir para você confirmar.' } else { 'O desinstalador do próprio programa vai abrir: siga os passos dele.' })
+    if (-not (Confirm-Action ("Desinstalar $($P.Name)?`n`n$how Quando terminar, o PC Hub procura as sobras."))) { return }
+    Show-LeftoverPanel $P ('Desinstalando ' + $P.Name)
+    $UI.LeftoverStatus.Text = $(if ($P.SteamAppId) { 'Confirme na janela do Steam. O PC Hub espera o Steam terminar...' } else { 'Termine a desinstalação na janela que abriu. O PC Hub está esperando...' })
+    Set-LeftoverButtons $false
+    Start-HubJob -Name ('Desinstalando ' + $P.Name) -Exclusive -ArgList @(, $P) -Script {
+        [pscustomobject]@{ Gone = (Invoke-ProgramUninstaller $BgArgs[0]) }
+    } -OnDone {
+        param($out, $errs)
+        $UI.LeftoverTitle.Text = ('Sobras de ' + $script:LeftoverCtx.Program.Name)
+        if ($errs.Count -gt 0) { Write-HubLog ('Desinstalador: ' + ($errs -join ' ')) }
+        Start-LeftoverScan
+    }
+}
+
+function Start-LeftoverScan {
+    $ctx = $script:LeftoverCtx
+    if (-not $ctx) { return }
+    $p = $ctx.Program
+    $script:LeftoverRows.Clear()
+    $UI.LeftoverList.Children.Clear()
+    $UI.LeftoverStatus.Text = 'Procurando sobras...'
+    Set-LeftoverButtons $false
+    Start-HubJob -Name 'Procurando sobras' -ArgList @([string]$p.Name, [string]$p.Publisher, [string]$p.InstallLocation, [string]$p.SteamAppId, [string]$p.RegPath, [bool]$ctx.Missing) -Script {
+        $Sync.Progress = 'Procurando sobras'
+        Find-ProgramLeftovers -Name $BgArgs[0] -Publisher $BgArgs[1] -InstallLocation $BgArgs[2] -SteamAppId $BgArgs[3] -RegPath $BgArgs[4] -UninstallerMissing:([bool]$BgArgs[5])
+    } -OnDone {
+        param($out, $errs)
+        Show-Leftovers ($out | Select-Object -Last 1) $errs
+    }
+}
+
+function Show-Leftovers($Res, $Errs) {
+    $UI.LeftoverList.Children.Clear()
+    $script:LeftoverRows.Clear()
+    if (-not $Res) { $UI.LeftoverStatus.Text = ('Não consegui procurar: ' + ($Errs -join ' ')); Set-LeftoverButtons $true; return }
+    $items = @($Res.Items | Where-Object { $_ })
+    if ($items.Count -eq 0) {
+        $UI.LeftoverStatus.Text = $(if (@($Res.Keys).Count -eq 0) { 'Esse nome é genérico demais (ou outro programa instalado usa o mesmo) para procurar com segurança.' } else { 'Nenhuma sobra encontrada. Está limpo!' })
+        Set-LeftoverButtons $true
+        return
+    }
+    $total = [double](($items | Where-Object { $_.Kind -ne 'reg' } | Measure-Object Size -Sum).Sum)
+    $msg = '{0} item(ns), {1} no total. Revise e desmarque o que quiser manter.' -f $items.Count, (Format-Bytes $total)
+    if ($Res.StillInstalled) { $msg = 'Atenção: o programa ainda aparece como instalado (a desinstalação pode ter sido cancelada), então nada veio marcado. ' + $msg }
+    $UI.LeftoverStatus.Text = $msg
+    foreach ($it in $items) {
+        $icon = switch ($it.Kind) { 'reg' { '&#xE713;' } 'file' { '&#xE71B;' } default { '&#xE8B7;' } }
+        $meta = @($it.Category)
+        if ($it.Kind -ne 'reg') { $meta += (Format-Bytes $it.Size) }
+        if ($it.Note) { $meta += $it.Note }
+        $metaColor = $(if ($it.Note) { '#E5D58A' } else { '#8C95A8' })
+        $x = @"
+<Border $NS BorderBrush="#222733" BorderThickness="0,0,0,1" Padding="0,10">
+  <CheckBox x:Name="Chk" Style="{DynamicResource Check}">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <TextBlock Text="$icon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#8C95A8" Margin="0,2,0,0"/>
+      <StackPanel Grid.Column="1">
+        <TextBlock Text="$(Esc $it.Path)" Foreground="#E7EAF0" TextWrapping="Wrap"/>
+        <TextBlock Text="$(Esc ($meta -join '  ·  '))" Foreground="$metaColor" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Grid>
+  </CheckBox>
+</Border>
+"@
+        $row = New-Xaml $x
+        $chk = $row.FindName('Chk')
+        $chk.IsChecked = [bool]$it.Checked
+        $chk.Add_Click({ Set-LeftoverButtons $true })
+        [void]$script:LeftoverRows.Add([pscustomobject]@{ Chk = $chk; Item = $it })
+        [void]$UI.LeftoverList.Children.Add($row)
+    }
+    Set-LeftoverButtons $true
+}
+
+function Start-LeftoverDelete {
+    $sel = @($script:LeftoverRows | Where-Object { $_.Chk.IsChecked } | ForEach-Object { $_.Item })
+    if ($sel.Count -eq 0) { return }
+    $nFiles = @($sel | Where-Object { $_.Kind -ne 'reg' }).Count
+    $nReg = $sel.Count - $nFiles
+    if (-not (Confirm-Action ("Remover {0} item(ns)?`n`n• {1} pasta(s)/arquivo(s) vão para a Lixeira`n• {2} chave(s) de registro, com backup em data\backups" -f $sel.Count, $nFiles, $nReg))) { return }
+    Set-LeftoverButtons $false
+    Start-HubJob -Name 'Removendo sobras' -Exclusive -ArgList @(, $sel) -Script {
+        $Sync.Progress = 'Removendo sobras'
+        Remove-ProgramLeftovers $BgArgs[0]
+    } -OnDone {
+        param($out)
+        $r = $out | Select-Object -Last 1
+        if ($r) {
+            Add-Freed $r.Freed
+            Write-HubLog ('Sobras: {0} removida(s), {1} com problema, {2} para a Lixeira.' -f $r.Ok, $r.Failed, (Format-Bytes $r.Freed))
+        }
+        Start-LeftoverScan
+    }
+}
+
+function Start-LeftoverByName {
+    $name = ([string]$UI.LeftoverNameBox.Text).Trim()
+    if ($name.Length -lt 4) { Show-Info 'Digite o nome do programa ou jogo (pelo menos 4 letras).'; return }
+    if (Test-ExclusiveRunning) { Show-Info 'Espere a tarefa atual terminar.'; return }
+    Show-LeftoverPanel ([pscustomobject]@{ Name = $name; Publisher = ''; InstallLocation = ''; SteamAppId = ''; RegPath = '' }) ('Sobras de "{0}"' -f $name)
+    Start-LeftoverScan
 }
 
 # ------------------------------------------------------------------ eventos
@@ -985,11 +1231,12 @@ function Show-Page([int]$Index) {
     switch ($Index) {
         1 { if (-not $script:Analyzed) { Start-CleanAnalyze } }
         3 { Build-StartupList }
-        5 { Start-Changelog }
+        4 { Start-UninstList }
+        6 { Start-Changelog }
     }
 }
 
-$navs = @('NavDash', 'NavClean', 'NavTweaks', 'NavStartup', 'NavTools', 'NavUpdate')
+$navs = @('NavDash', 'NavClean', 'NavTweaks', 'NavStartup', 'NavUninstall', 'NavTools', 'NavUpdate')
 foreach ($nv in $navs) {
     $UI[$nv].Add_Checked({ param($sender, $e) Show-Page ([array]::IndexOf($navs, [string]$sender.Name)) })
 }
@@ -1015,6 +1262,20 @@ $UI.BtnOpenLog.Add_Click({ if (Test-Path -LiteralPath $HubLogFile) { Start-Proce
 $UI.BtnCheckUpdate.Add_Click({ Start-UpdateCheck $true; Start-Changelog })
 $UI.BtnApplyUpdate.Add_Click({ Start-ApplyUpdate })
 $UI.BtnBannerUpdate.Add_Click({ Start-ApplyUpdate })
+$UI.BtnUninstRefresh.Add_Click({ Start-UninstList })
+$UI.UninstSearch.Add_TextChanged({ Update-UninstFilter })
+$UI.LeftoverNameBox.Add_TextChanged({ $UI.LeftoverNameHint.Visibility = $(if ($UI.LeftoverNameBox.Text) { 'Collapsed' } else { 'Visible' }) })
+$UI.LeftoverNameBox.Add_KeyDown({ param($sender, $e) if ($e.Key -eq 'Return') { Start-LeftoverByName } })
+$UI.BtnLeftoverByName.Add_Click({ Start-LeftoverByName })
+$UI.BtnLeftoverScan.Add_Click({ Start-LeftoverScan })
+$UI.BtnLeftoverDelete.Add_Click({ Start-LeftoverDelete })
+$UI.BtnLeftoverBack.Add_Click({ $UI.LeftoverPanel.Visibility = 'Collapsed'; $script:LeftoverCtx = $null; Start-UninstList })
+$UI.BtnUninstallHub.Add_Click({
+    if (-not (Confirm-Action "Desinstalar o PC Hub?`n`nNa próxima tela você escolhe se quer desfazer as otimizações que ele aplicou.")) { return }
+    $script:Restarting = $true
+    Start-HubLauncher '--uninstall'
+    $Window.Close()
+})
 $UI.BtnOpenRepo.Add_Click({ $c = Get-HubConfig; if ($c.owner) { Start-Process ('https://github.com/{0}/{1}' -f $c.owner, $c.repo) } })
 
 $UI.ChkAutoUpdate.IsChecked = [bool]$Settings.AutoUpdate
@@ -1063,6 +1324,14 @@ $Window.Add_Loaded({
     Start-SystemInfo
     Start-HealthCheck
     if ($Settings.AutoUpdate -and -not $SelfTest) { Start-UpdateCheck }
+    Update-InstallInfo
+    if (-not $SelfTest -and (Test-HubStandardInstall) -and -not (Test-HubIntegration)) {
+        Start-HubJob -Name 'Instalando como programa' -Script { Install-HubIntegration | Out-Null } -OnDone {
+            param($out, $errs)
+            Update-InstallInfo
+            if ($errs.Count -eq 0) { Write-HubLog 'Pronto: o PC Hub agora abre pelo atalho próprio e aparece em Configurações > Aplicativos.' }
+        }
+    }
     $jobTimer.Start(); $sensorTimer.Start(); $updateTimer.Start()
     if ($SelfTest) {
         $script:SelfTestStep = 0
@@ -1075,10 +1344,13 @@ $Window.Add_Loaded({
                 1 { $UI.NavClean.IsChecked = $true }
                 2 { $UI.NavTweaks.IsChecked = $true }
                 3 { $UI.NavStartup.IsChecked = $true }
-                4 { $UI.NavTools.IsChecked = $true }
-                5 { $UI.NavUpdate.IsChecked = $true }
-                6 { $UI.NavDash.IsChecked = $true }
-                { $_ -ge 12 -and $script:Jobs.Count -eq 0 } { $sender.Stop(); $Window.Close() }
+                4 { $UI.NavUninstall.IsChecked = $true }
+                5 { $UI.UninstSearch.Text = 'a'; $UI.LeftoverNameBox.Text = 'Programa Que Nao Existe' }
+                6 { Start-LeftoverByName }
+                7 { $UI.NavTools.IsChecked = $true }
+                8 { $UI.NavUpdate.IsChecked = $true }
+                9 { $UI.NavDash.IsChecked = $true }
+                { $_ -ge 14 -and $script:Jobs.Count -eq 0 } { $sender.Stop(); $Window.Close() }
                 { $_ -ge 40 } { [void]$script:SelfTestErrors.Add('Tempo esgotado esperando tarefas'); $sender.Stop(); $Window.Close() }
             }
         })
@@ -1106,14 +1378,14 @@ try {
 
 $Global:Sync.Stop = $true
 if ($SelfTest) {
+    # o resultado vai para o console (quando há um) e para data\selftest.txt (quando roda dentro do PCHub.exe)
+    $report = New-Object System.Collections.ArrayList
     $line = $null
-    while ($Global:Sync.Log.TryDequeue([ref]$line)) { Write-Host $line; if ($line -cmatch '\] Erro') { [void]$script:SelfTestErrors.Add($line) } }
-    if ($script:SelfTestErrors.Count -gt 0) {
-        Write-Host 'SELFTEST FALHOU:'
-        $script:SelfTestErrors | ForEach-Object { Write-Host "  $_" }
-        exit 1
-    }
-    Write-Host 'SELFTEST OK'
-    exit 0
+    while ($Global:Sync.Log.TryDequeue([ref]$line)) { [void]$report.Add($line); if ($line -cmatch '\] Erro') { [void]$script:SelfTestErrors.Add($line) } }
+    $ok = ($script:SelfTestErrors.Count -eq 0)
+    if ($ok) { [void]$report.Add('SELFTEST OK') } else { [void]$report.Add('SELFTEST FALHOU:'); foreach ($e in $script:SelfTestErrors) { [void]$report.Add('  ' + $e) } }
+    try { [IO.File]::WriteAllLines((Join-Path $HubDataDir 'selftest.txt'), [string[]]$report) } catch {}
+    foreach ($r in $report) { try { [Console]::Out.WriteLine($r) } catch {} }
+    [Environment]::Exit($(if ($ok) { 0 } else { 1 }))
 }
 [Environment]::Exit(0)

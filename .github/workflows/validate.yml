@@ -19,6 +19,7 @@ jobs:
         shell: powershell
         env:
           PCHUB_NO_LAUNCH: '1'
+          PCHUB_BRANCH: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
@@ -26,10 +27,30 @@ jobs:
           foreach ($f in 'app\PCHub.ps1', 'app\Launcher.ps1', 'app\UI.xaml', 'app\pchub.ico', 'data\state.json') {
             if (-not (Test-Path (Join-Path $root $f))) { throw "faltou $f" }
           }
-          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Hub.lnk'
-          if (-not (Test-Path $lnk)) { throw 'atalho nao foi criado' }
+          $exe = Join-Path $root 'PCHub.exe'
+          if (-not (Test-Path $exe)) { throw 'PCHub.exe nao foi gerado' }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($lnk in (Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Hub.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'PC Hub.lnk')) {
+            if (-not (Test-Path $lnk)) { throw "atalho nao foi criado: $lnk" }
+            if ($sh.CreateShortcut($lnk).TargetPath -ne $exe) { throw "atalho nao aponta para o exe: $lnk" }
+          }
+          $uk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PCHub'
+          $reg = Get-ItemProperty $uk
+          Write-Host "Aplicativos instalados: $($reg.DisplayName) $($reg.DisplayVersion) -> $($reg.UninstallString)"
           $state = Get-Content (Join-Path $root 'data\state.json') -Raw | ConvertFrom-Json
           Write-Host "instalado: $($state.sha) - $($state.message)"
-          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-File',"`"$root\app\PCHub.ps1`"",'-SelfTest') -PassThru -Wait -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw 'a copia instalada nao abriu' }
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest','--no-update' -PassThru -Wait
+          Get-Content (Join-Path $root 'data\selftest.txt') -ErrorAction SilentlyContinue | Select-Object -Last 3
+          if ($p.ExitCode -ne 0) { throw 'a copia instalada nao abriu pelo PCHub.exe' }
           Write-Host 'instalador ok'
+      - name: Desinstalar o PC Hub (como pelo Configuracoes > Aplicativos, modo silencioso)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:LOCALAPPDATA 'PCHub'
+          $p = Start-Process -FilePath (Join-Path $root 'PCHub.exe') -ArgumentList '--uninstall','--silent' -PassThru -Wait
+          Start-Sleep -Seconds 8
+          if (Test-Path $root) { throw "a pasta continua la: $root" }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PCHub') { throw 'entrada em Aplicativos continua la' }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Hub.lnk')) { throw 'atalho continua la' }
+          Write-Host 'desinstalacao ok: sem pasta, sem atalho, sem entrada'

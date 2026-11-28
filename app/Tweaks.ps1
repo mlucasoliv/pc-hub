@@ -264,12 +264,14 @@ function Test-HubTweak($Tweak) {
 function Enable-HubTweak($Tweak) {
     foreach ($r in @($Tweak.Reg)) { if ($r) { Set-RegTracked $Tweak.Id $r } }
     if ($Tweak.Apply) { & $Tweak.Apply }
+    Set-TweakData $Tweak.Id 'applied' $true   # marca para a desinstalação saber o que desfazer
     Write-HubLog ('Aplicado: {0}' -f $Tweak.Name)
 }
 
 function Disable-HubTweak($Tweak) {
     if ($Tweak.Reg) { Restore-RegTracked $Tweak }
     if ($Tweak.Revert) { & $Tweak.Revert }
+    Save-HubBackup @(Get-HubBackup | Where-Object { -not ($_.Kind -eq 'data' -and $_.Tweak -eq $Tweak.Id -and $_.Name -eq 'applied') })
     Write-HubLog ('Desfeito: {0}' -f $Tweak.Name)
 }
 

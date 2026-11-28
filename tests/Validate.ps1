@@ -17,7 +17,7 @@ Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 | ForEach-Object {
 }
 
 Section '2. Codificação'
-foreach ($f in (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { @('.ps1', '.xaml', '.cs') -contains $_.Extension -and $_.FullName -notmatch '\\\.git\\' })) {
+foreach ($f in (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { @('.ps1', '.xaml', '.cs') -contains $_.Extension -and $_.FullName -notmatch '\\(\.git|data|lib)\\' })) {
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     $nonAscii = @($bytes | Where-Object { $_ -gt 127 }).Count -gt 0
@@ -43,6 +43,8 @@ Section '4. Módulos e C#'
 . (Join-Path $app 'System.ps1')
 . (Join-Path $app 'Cleanup.ps1')
 . (Join-Path $app 'Tweaks.ps1')
+. (Join-Path $app 'Setup.ps1')
+. (Join-Path $app 'Uninstaller.ps1')
 Import-HubNative
 [void][PCHub.Native]::CpuUsage(); Start-Sleep -Milliseconds 500
 $cpu = [PCHub.Native]::CpuUsage(); $mem = [PCHub.Native]::Memory()
@@ -115,6 +117,100 @@ foreach ($t in $Global:HubTweaks) {
 }
 $left = @(Get-HubBackup | Where-Object { $_.Kind -eq 'reg' })
 if ($left.Count -gt 0) { Fail "backup.json deveria estar sem entradas de registro depois de desfazer tudo ($($left.Count) sobraram)" }
+$marks = @(Get-HubBackup | Where-Object { $_.Kind -eq 'data' -and $_.Name -eq 'applied' })
+if ($marks.Count -gt 0) { Fail "marcas 'applied' sobraram depois de desfazer: $(($marks | ForEach-Object { $_.Tweak }) -join ', ')" }
+
+Section '8b. Desinstalador completo (programa falso com iscas)'
+try {
+    $fakeName = 'PCHub Teste Jogo'
+    $fakeId = 'PCHubTesteJogo'
+    $pub = 'PCHub Fake Studio'
+    $docs = [Environment]::GetFolderPath('MyDocuments')
+    $pf = Join-Path $env:ProgramFiles $fakeName
+    $lowPub = Join-Path $env:USERPROFILE "AppData\LocalLow\$pub"
+    $low = Join-Path $lowPub $fakeName
+    $roam = Join-Path $env:APPDATA $fakeName
+    $saves = Join-Path $docs "My Games\$fakeName"
+    $decoy1 = Join-Path $env:APPDATA ($fakeName + ' 2')
+    $decoy2 = Join-Path $lowPub 'Outro Jogo'
+    foreach ($d in $pf, $low, $roam, $saves, $decoy1, $decoy2) { New-Item -ItemType Directory -Path $d -Force | Out-Null; 'x' * 2000 | Set-Content (Join-Path $d 'arquivo.dat') }
+    @(
+        '@echo off'
+        'del /q "%~dp0arquivo.dat"'
+        "reg delete `"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\$fakeId`" /f >nul"
+        'exit /b 0'
+    ) | Set-Content -Path (Join-Path $pf 'uninstall.cmd') -Encoding ASCII
+    Set-RegValue "HKCU:\Software\$pub\$fakeName" 'Config' 1 'DWord'
+    Set-RegValue "HKCU:\Software\$pub\Outro Jogo" 'Config' 1 'DWord'
+    $uk = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$fakeId"
+    Set-RegValue $uk 'DisplayName' $fakeName 'String'
+    Set-RegValue $uk 'Publisher' $pub 'String'
+    Set-RegValue $uk 'DisplayVersion' '1.0' 'String'
+    Set-RegValue $uk 'InstallLocation' $pf 'String'
+    Set-RegValue $uk 'UninstallString' ('"{0}"' -f (Join-Path $pf 'uninstall.cmd')) 'String'
+
+    $prog = Get-InstalledPrograms | Where-Object { $_.Name -eq $fakeName } | Select-Object -First 1
+    if (-not $prog) { Fail 'o programa falso não apareceu na lista' } else { Write-Host 'ok  aparece na lista de programas' }
+
+    # enquanto instalado: nada pode vir marcado
+    $pre = Find-ProgramLeftovers -Name $prog.Name -Publisher $prog.Publisher -InstallLocation $prog.InstallLocation -RegPath $prog.RegPath
+    if (-not $pre.StillInstalled) { Fail 'deveria saber que o programa ainda está instalado' }
+    if (@($pre.Items | Where-Object { $_.Checked }).Count -gt 0) { Fail 'com o programa instalado, nada deveria vir marcado' } else { Write-Host 'ok  programa ainda instalado: nada marcado' }
+
+    $gone = Invoke-ProgramUninstaller $prog
+    if (-not $gone) { Fail 'o desinstalador falso deveria ter removido a entrada' } else { Write-Host 'ok  desinstalador rodou e a entrada sumiu' }
+
+    $res = Find-ProgramLeftovers -Name $prog.Name -Publisher $prog.Publisher -InstallLocation $prog.InstallLocation -RegPath $prog.RegPath
+    $paths = @($res.Items | ForEach-Object { $_.Path.ToLowerInvariant() })
+    $res.Items | ForEach-Object { Write-Host ("      [{0}] {1} ({2}) {3}" -f $(if ($_.Checked) { 'x' } else { ' ' }), $_.Path, $_.Category, $_.Note) }
+    foreach ($must in $pf, $low, $roam, $saves, "HKCU:\Software\$pub\$fakeName") { if ($paths -notcontains $must.ToLowerInvariant()) { Fail "deveria achar a sobra $must" } }
+    foreach ($never in $decoy1, $decoy2, $lowPub, "HKCU:\Software\$pub", "HKCU:\Software\$pub\Outro Jogo") { if ($paths -contains $never.ToLowerInvariant()) { Fail "NÃO deveria marcar como sobra: $never" } }
+    $savesItem = $res.Items | Where-Object { $_.Path -eq $saves }
+    if ($savesItem -and $savesItem.Checked) { Fail 'pasta de saves deveria vir desmarcada' }
+
+    $r = Remove-ProgramLeftovers @($res.Items | Where-Object { $_.Checked })
+    Write-Host ("      removidas: {0}, falhas: {1}" -f $r.Ok, $r.Failed)
+    foreach ($g in $pf, $low, $roam) { if (Test-Path -LiteralPath $g) { Fail "deveria ter ido para a Lixeira: $g" } }
+    if (Test-Path -LiteralPath "HKCU:\Software\$pub\$fakeName") { Fail 'chave de registro da sobra continua lá' }
+    foreach ($k in $saves, $decoy1, $decoy2, $lowPub, "HKCU:\Software\$pub\Outro Jogo") { if (-not (Test-Path -LiteralPath $k)) { Fail "isca/saves foi apagada indevidamente: $k" } }
+    if (@(Get-ChildItem -LiteralPath (Join-Path $HubDataDir 'backups') -Filter '*.reg' -ErrorAction SilentlyContinue).Count -eq 0) { Fail 'backup .reg não foi criado' }
+    if ($script:fail -eq 0) { Write-Host 'ok  sobras removidas, iscas e saves intactos, backup do registro criado' }
+
+    foreach ($d in $saves, $decoy1, $lowPub) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath "HKCU:\Software\$pub" -Recurse -Force -ErrorAction SilentlyContinue
+} catch { Fail "Desinstalador: $($_.Exception.ToString())" }
+
+Section '8c. Desinstalador nunca mira pastas do sistema (programas reais do runner)'
+$never = @('C:\', $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA,
+           [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('Desktop')) | ForEach-Object { ConvertTo-FullPathKey $_ }
+$progs = @(Get-InstalledPrograms)
+Write-Host ("{0} programas instalados no runner" -f $progs.Count)
+$sw = [Diagnostics.Stopwatch]::StartNew()
+foreach ($p in ($progs | Select-Object -First 40)) {
+    try {
+        $res = Find-ProgramLeftovers -Name $p.Name -Publisher $p.Publisher -InstallLocation $p.InstallLocation -SteamAppId $p.SteamAppId -RegPath $p.RegPath
+        foreach ($it in $res.Items) {
+            if ($it.Checked) { Fail ("programa instalado '{0}' teve sobra marcada: {1}" -f $p.Name, $it.Path) }
+            if ($it.Kind -ne 'reg') {
+                $k = ConvertTo-FullPathKey $it.Path
+                foreach ($n in $never) { if ($k -eq $n -or $n.StartsWith($k + '\')) { Fail ("'{0}' apontou pasta protegida: {1}" -f $p.Name, $it.Path) } }
+            }
+        }
+    } catch { Fail ("Sobras de '{0}': {1}" -f $p.Name, $_.Exception.Message) }
+}
+Write-Host ("ok  varredura de 40 programas em {0:N1}s" -f $sw.Elapsed.TotalSeconds)
+
+Section '8d. PCHub.exe (gera, abre a interface dentro dele e fecha)'
+try {
+    $exe = Build-HubExe -Force
+    Write-Host ("ok  gerado: {0} ({1:N0} KB)" -f $exe, ((Get-Item $exe).Length / 1KB))
+    $vi = (Get-Item $exe).VersionInfo
+    if ($vi.FileDescription -ne 'PC Hub') { Fail "FileDescription do exe = '$($vi.FileDescription)'" }
+    $p = Start-Process -FilePath $exe -ArgumentList '--selftest', '--no-update' -PassThru -Wait
+    $st = Join-Path $HubDataDir 'selftest.txt'
+    if (Test-Path $st) { Get-Content $st | Select-Object -Last 5 | ForEach-Object { Write-Host "      $_" } }
+    if ($p.ExitCode -ne 0) { Fail "PCHub.exe --selftest saiu com código $($p.ExitCode)" } else { Write-Host 'ok  interface abriu dentro do PCHub.exe' }
+} catch { Fail "PCHub.exe: $($_.Exception.ToString())" }
 
 Section '9. Saúde e inicialização'
 try { Get-HubHealth | ForEach-Object { Write-Host ("[{0}] {1} - {2}" -f $_.Status, $_.Title, $_.Detail) } } catch { Fail "Saúde: $($_.Exception.Message)" }

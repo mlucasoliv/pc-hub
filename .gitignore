@@ -2,3 +2,5 @@ data/
 lib/
 *.log
 .DS_Store
+PCHub.exe
+*.exe.old
