@@ -275,23 +275,24 @@ function Push-Hist($List, [double]$Value) {
     while ($List.Count -gt $HistLen) { $List.RemoveAt(0) }
 }
 
-function Update-Graph($Canvas, $Line, $Fill, $Values, [double]$Min, [double]$Max) {
+function Update-Graph($Canvas, $LineShape, $FillShape, $Values, [double]$Min, [double]$Max) {
+    # (PowerShell não diferencia maiúsculas: nomes locais não podem repetir os parâmetros)
     $w = $Canvas.ActualWidth; $h = $Canvas.ActualHeight
     if ($w -le 0 -or $h -le 0 -or $Values.Count -lt 2) { return }
     $step = $w / ($HistLen - 1)
     $x0 = $w - ($Values.Count - 1) * $step
-    $pts = New-Object Windows.Media.PointCollection
-    $fill = New-Object Windows.Media.PointCollection
-    $fill.Add([Windows.Point]::new($x0, $h))
+    $linePts = New-Object Windows.Media.PointCollection
+    $fillPts = New-Object Windows.Media.PointCollection
+    $fillPts.Add([Windows.Point]::new($x0, $h))
     for ($i = 0; $i -lt $Values.Count; $i++) {
         $v = [math]::Max($Min, [math]::Min($Max, $Values[$i]))
         $y = $h - 3 - (($v - $Min) / ($Max - $Min)) * ($h - 6)
         $p = [Windows.Point]::new($x0 + $i * $step, $y)
-        $pts.Add($p); $fill.Add($p)
+        $linePts.Add($p); $fillPts.Add($p)
     }
-    $fill.Add([Windows.Point]::new($w, $h))
-    $Line.Points = $pts
-    $Fill.Points = $fill
+    $fillPts.Add([Windows.Point]::new($w, $h))
+    $LineShape.Points = $linePts
+    $FillShape.Points = $fillPts
 }
 
 function Get-TempInfo([double]$T, [string]$Kind) {

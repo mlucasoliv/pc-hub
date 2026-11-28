@@ -150,7 +150,8 @@ function Get-HubHealth {
             $cfg = [int](($mods | Measure-Object ConfiguredClockSpeed -Minimum).Minimum)
             if ($cfg -gt 0 -and $cfg -lt 2000) { $cfg = $cfg * 2 }   # Windows antigo informa MHz em vez de MT/s
             $slots = ($mods | ForEach-Object { $_.DeviceLocator }) -join ', '
-            $det = '{0:N0} GB em {1} pente(s) a {2} MT/s ({3})' -f $total, $mods.Count, $cfg, $slots
+            if ($cfg -gt 0) { $det = '{0:N0} GB em {1} pente(s) a {2} MT/s ({3})' -f $total, $mods.Count, $cfg, $slots }
+            else { $det = '{0:N0} GB em {1} pente(s) ({2})' -f $total, $mods.Count, $slots }
             if ($cfg -gt 0 -and $cfg -lt 3000) {
                 Add-Health 'ram' 'warn' 'Memória abaixo da velocidade do kit' ("$det. Se o kit é de 3600, ligue o D.O.C.P na BIOS da ASUS: Ai Tweaker > Ai Overclock Tuner > D.O.C.P. É de graça e dá FPS de verdade em Ryzen.")
             } elseif ($mods.Count -eq 1) {
@@ -235,7 +236,7 @@ function Get-HubHealth {
 
     # Taxa de atualização do monitor
     try {
-        $vc = Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentRefreshRate -gt 0 } | Select-Object -First 1
+        $vc = Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentRefreshRate -ge 24 } | Select-Object -First 1
         if ($vc) {
             if ($vc.CurrentRefreshRate -le 60) { Add-Health 'hz' 'info' ('Monitor a {0} Hz' -f $vc.CurrentRefreshRate) 'Se o seu monitor é de 144/165 Hz, ele está rodando abaixo do que pode. Ajuste em Configurações > Tela > Tela avançada.' 'url:ms-settings:display-advanced' 'Ajustar' }
             else { Add-Health 'hz' 'ok' ('Monitor a {0} Hz' -f $vc.CurrentRefreshRate) ('{0} x {1}' -f $vc.CurrentHorizontalResolution, $vc.CurrentVerticalResolution) }
