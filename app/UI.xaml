@@ -26,7 +26,8 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
     <Style x:Key="PageTitle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="26"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI"/>
+      <Setter Property="FontSize" Value="28"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Foreground" Value="#F2F4F8"/>
     </Style>
@@ -185,7 +186,9 @@
       <Setter Property="CaretBrush" Value="#E7EAF0"/>
       <Setter Property="BorderBrush" Value="#2A3040"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="12,9"/>
+      <Setter Property="Padding" Value="12,0"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="TextBox">
@@ -291,10 +294,31 @@
           </StackPanel>
         </StackPanel>
 
-        <StackPanel DockPanel.Dock="Bottom" Margin="8,0,0,0">
-          <TextBlock x:Name="SideCpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="SideGpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-          <TextBlock x:Name="SideOs" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+        <StackPanel DockPanel.Dock="Bottom">
+          <!-- temperaturas ao vivo, visíveis em qualquer aba -->
+          <Border Background="#171A22" BorderBrush="#232834" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,0,14">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="1"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Text="CPU" Foreground="#6B7488" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SideCpuTemp" Text="--" FontSize="20" FontWeight="SemiBold" Foreground="#E7EAF0" Margin="0,2,0,0"/>
+              </StackPanel>
+              <Border Grid.Column="1" Background="#262B37" Margin="0,2"/>
+              <StackPanel Grid.Column="2" Margin="14,0,0,0">
+                <TextBlock Text="GPU" Foreground="#6B7488" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SideGpuTemp" Text="--" FontSize="20" FontWeight="SemiBold" Foreground="#E7EAF0" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <StackPanel Margin="8,0,0,0">
+            <TextBlock x:Name="SideCpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="SideGpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+            <TextBlock x:Name="SideOs" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+          </StackPanel>
         </StackPanel>
 
         <StackPanel>
@@ -326,7 +350,7 @@
         </DockPanel>
       </Border>
 
-      <TabControl x:Name="Pages" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0">
+      <TabControl x:Name="Pages" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0" SelectedIndex="0" Foreground="#E7EAF0">
         <TabControl.Template>
           <ControlTemplate TargetType="TabControl">
             <ContentPresenter ContentSource="SelectedContent"/>
@@ -350,7 +374,7 @@
                 </StackPanel>
               </DockPanel>
 
-              <!-- CPU e GPU -->
+              <!-- CPU e GPU: medidor circular de temperatura + números + gráfico -->
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
@@ -358,92 +382,119 @@
                   <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Style="{StaticResource Card}">
+                <Border Style="{StaticResource Card}" Padding="22,20">
                   <Grid>
                     <Grid.RowDefinitions>
                       <RowDefinition Height="Auto"/>
                       <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="78"/>
                       <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <DockPanel>
-                      <TextBlock x:Name="CpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
-                      <TextBlock Text="PROCESSADOR" Style="{StaticResource Label}"/>
-                    </DockPanel>
-                    <Grid Grid.Row="1" Margin="0,10,0,0">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                      </Grid.ColumnDefinitions>
+                    <DockPanel Margin="0,0,0,8">
+                      <TextBlock x:Name="CpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="240" VerticalAlignment="Center"/>
                       <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="CpuTemp" Text="--" FontSize="46" FontWeight="SemiBold" Foreground="#E7EAF0"/>
-                        <StackPanel Margin="6,10,0,0">
-                          <TextBlock Text="°C" FontSize="16" Foreground="#8C95A8"/>
-                          <TextBlock x:Name="CpuTempState" Text="" FontSize="11" Foreground="#8C95A8" Margin="0,4,0,0"/>
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#7C6CFF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="PROCESSADOR" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </DockPanel>
+                    <Grid Grid.Row="1">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="156"/>
+                        <ColumnDefinition Width="*"/>
+                      </Grid.ColumnDefinitions>
+                      <Grid Width="156" Height="156">
+                        <Path Data="M 31.33,124.67 A 66,66 0 1 1 124.67,124.67" Stroke="#232838" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <Path x:Name="CpuArc" Stroke="#7C6CFF" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,4,0,0">
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock x:Name="CpuTemp" Text="--" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="42" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                            <TextBlock x:Name="CpuUnit" Text="°C" FontSize="15" Foreground="#8C95A8" Margin="3,9,0,0"/>
+                          </StackPanel>
+                          <TextBlock x:Name="CpuTempState" Text="" FontSize="12" Foreground="#8C95A8" HorizontalAlignment="Center" Margin="0,-2,0,0"/>
                         </StackPanel>
-                      </StackPanel>
-                      <StackPanel Grid.Column="2" Margin="18,8,0,0">
-                        <TextBlock Text="Uso" Foreground="#8C95A8" FontSize="12"/>
-                        <TextBlock x:Name="CpuLoad" Text="--%" Style="{StaticResource Metric}"/>
-                      </StackPanel>
-                      <StackPanel Grid.Column="3" Margin="22,8,0,0">
-                        <TextBlock Text="Consumo" Foreground="#8C95A8" FontSize="12"/>
-                        <TextBlock x:Name="CpuPower" Text="-- W" Style="{StaticResource Metric}"/>
+                      </Grid>
+                      <StackPanel Grid.Column="1" Margin="22,10,0,0" VerticalAlignment="Center">
+                        <DockPanel>
+                          <TextBlock x:Name="CpuLoad" DockPanel.Dock="Right" Text="--%" FontSize="15" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                          <TextBlock Text="Uso" Foreground="#8C95A8"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="CpuLoadBar" Minimum="0" Maximum="100" Value="0" Height="5" Margin="0,7,0,16"/>
+                        <DockPanel>
+                          <TextBlock x:Name="CpuPower" DockPanel.Dock="Right" Text="-- W" FontSize="15" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                          <TextBlock Text="Consumo" Foreground="#8C95A8"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="CpuPowerBar" Minimum="0" Maximum="120" Value="0" Height="5" Margin="0,7,0,16"/>
+                        <DockPanel>
+                          <Button x:Name="BtnCpuSensor" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Ativar sensor" Visibility="Collapsed" Margin="10,0,0,0"/>
+                          <TextBlock x:Name="CpuSensorInfo" Text="" Foreground="#6B7488" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
                       </StackPanel>
                     </Grid>
-                    <Canvas x:Name="CpuGraph" Grid.Row="2" Margin="0,12,0,0" ClipToBounds="True" Background="Transparent">
-                      <Polygon x:Name="CpuFill" Fill="{StaticResource CpuFillBrush}"/>
-                      <Polyline x:Name="CpuLine" Stroke="#7C6CFF" StrokeThickness="2" StrokeLineJoin="Round"/>
-                    </Canvas>
-                    <DockPanel Grid.Row="3" Margin="0,10,0,0">
-                      <Button x:Name="BtnCpuSensor" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Ativar sensor" Visibility="Collapsed"/>
-                      <TextBlock x:Name="CpuSensorInfo" Text="" Foreground="#6B7488" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
+                    <Grid Grid.Row="2" Margin="0,14,0,0">
+                      <Canvas x:Name="CpuGraph" Height="54" ClipToBounds="True" Background="Transparent">
+                        <Polygon x:Name="CpuFill" Fill="{StaticResource CpuFillBrush}"/>
+                        <Polyline x:Name="CpuLine" Stroke="#7C6CFF" StrokeThickness="2" StrokeLineJoin="Round"/>
+                      </Canvas>
+                      <TextBlock x:Name="CpuGraphLabel" Text="últimos 2 minutos" Foreground="#4B5366" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                    </Grid>
                   </Grid>
                 </Border>
 
-                <Border Grid.Column="2" Style="{StaticResource Card}">
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="22,20">
                   <Grid>
                     <Grid.RowDefinitions>
                       <RowDefinition Height="Auto"/>
                       <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="78"/>
                       <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <DockPanel>
-                      <TextBlock x:Name="GpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
-                      <TextBlock Text="PLACA DE VÍDEO" Style="{StaticResource Label}"/>
-                    </DockPanel>
-                    <Grid Grid.Row="1" Margin="0,10,0,0">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                      </Grid.ColumnDefinitions>
+                    <DockPanel Margin="0,0,0,8">
+                      <TextBlock x:Name="GpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="240" VerticalAlignment="Center"/>
                       <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="GpuTemp" Text="--" FontSize="46" FontWeight="SemiBold" Foreground="#E7EAF0"/>
-                        <StackPanel Margin="6,10,0,0">
-                          <TextBlock Text="°C" FontSize="16" Foreground="#8C95A8"/>
-                          <TextBlock x:Name="GpuTempState" Text="" FontSize="11" Foreground="#8C95A8" Margin="0,4,0,0"/>
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#34D399" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="PLACA DE VÍDEO" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </DockPanel>
+                    <Grid Grid.Row="1">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="156"/>
+                        <ColumnDefinition Width="*"/>
+                      </Grid.ColumnDefinitions>
+                      <Grid Width="156" Height="156">
+                        <Path Data="M 31.33,124.67 A 66,66 0 1 1 124.67,124.67" Stroke="#232838" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <Path x:Name="GpuArc" Stroke="#34D399" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,4,0,0">
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock x:Name="GpuTemp" Text="--" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="42" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                            <TextBlock Text="°C" FontSize="15" Foreground="#8C95A8" Margin="3,9,0,0"/>
+                          </StackPanel>
+                          <TextBlock x:Name="GpuTempState" Text="" FontSize="12" Foreground="#8C95A8" HorizontalAlignment="Center" Margin="0,-2,0,0"/>
                         </StackPanel>
-                      </StackPanel>
-                      <StackPanel Grid.Column="2" Margin="18,8,0,0">
-                        <TextBlock Text="Uso" Foreground="#8C95A8" FontSize="12"/>
-                        <TextBlock x:Name="GpuLoad" Text="--%" Style="{StaticResource Metric}"/>
-                      </StackPanel>
-                      <StackPanel Grid.Column="3" Margin="22,8,0,0">
-                        <TextBlock Text="Consumo" Foreground="#8C95A8" FontSize="12"/>
-                        <TextBlock x:Name="GpuPower" Text="-- W" Style="{StaticResource Metric}"/>
+                      </Grid>
+                      <StackPanel Grid.Column="1" Margin="22,10,0,0" VerticalAlignment="Center">
+                        <DockPanel>
+                          <TextBlock x:Name="GpuLoad" DockPanel.Dock="Right" Text="--%" FontSize="15" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                          <TextBlock Text="Uso" Foreground="#8C95A8"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="GpuLoadBar" Minimum="0" Maximum="100" Value="0" Height="5" Margin="0,7,0,16" Foreground="#34D399"/>
+                        <DockPanel>
+                          <TextBlock x:Name="GpuPower" DockPanel.Dock="Right" Text="-- W" FontSize="15" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                          <TextBlock Text="Consumo" Foreground="#8C95A8"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="GpuPowerBar" Minimum="0" Maximum="160" Value="0" Height="5" Margin="0,7,0,16" Foreground="#34D399"/>
+                        <DockPanel>
+                          <TextBlock x:Name="GpuVram" DockPanel.Dock="Right" Text="--" FontSize="15" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                          <TextBlock Text="VRAM" Foreground="#8C95A8"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="GpuVramBar" Minimum="0" Maximum="100" Value="0" Height="5" Margin="0,7,0,10" Foreground="#34D399"/>
+                        <TextBlock x:Name="GpuExtra" Text="" Foreground="#6B7488" FontSize="11" TextWrapping="Wrap"/>
                       </StackPanel>
                     </Grid>
-                    <Canvas x:Name="GpuGraph" Grid.Row="2" Margin="0,12,0,0" ClipToBounds="True" Background="Transparent">
-                      <Polygon x:Name="GpuFill" Fill="{StaticResource GpuFillBrush}"/>
-                      <Polyline x:Name="GpuLine" Stroke="#34D399" StrokeThickness="2" StrokeLineJoin="Round"/>
-                    </Canvas>
-                    <TextBlock x:Name="GpuExtra" Grid.Row="3" Margin="0,10,0,0" Text="" Foreground="#6B7488" FontSize="12" TextWrapping="Wrap"/>
+                    <Grid Grid.Row="2" Margin="0,14,0,0">
+                      <Canvas x:Name="GpuGraph" Height="54" ClipToBounds="True" Background="Transparent">
+                        <Polygon x:Name="GpuFill" Fill="{StaticResource GpuFillBrush}"/>
+                        <Polyline x:Name="GpuLine" Stroke="#34D399" StrokeThickness="2" StrokeLineJoin="Round"/>
+                      </Canvas>
+                      <TextBlock Text="últimos 2 minutos" Foreground="#4B5366" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                    </Grid>
                   </Grid>
                 </Border>
               </Grid>

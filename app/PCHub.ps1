@@ -303,6 +303,25 @@ function Update-Graph($Canvas, $LineShape, $FillShape, $Values, [double]$Min, [d
     $FillShape.Points = $fillPts
 }
 
+# Arco do medidor: 270 graus, começando embaixo à esquerda (mesmo centro/raio do trilho no UI.xaml).
+function Set-GaugeArc($Shape, [double]$Value, [double]$Min, [double]$Max) {
+    $frac = [math]::Max(0.0, [math]::Min(1.0, ($Value - $Min) / ($Max - $Min)))
+    if ($frac -lt 0.005) { $Shape.Data = $null; return }
+    $cx = 78.0; $cy = 78.0; $r = 66.0
+    $a0 = 135.0 * [math]::PI / 180.0
+    $sweep = 270.0 * $frac
+    $a1 = (135.0 + $sweep) * [math]::PI / 180.0
+    $fig = New-Object Windows.Media.PathFigure
+    $fig.StartPoint = [Windows.Point]::new($cx + $r * [math]::Cos($a0), $cy + $r * [math]::Sin($a0))
+    $fig.IsClosed = $false
+    $end = [Windows.Point]::new($cx + $r * [math]::Cos($a1), $cy + $r * [math]::Sin($a1))
+    $seg = [Windows.Media.ArcSegment]::new($end, [Windows.Size]::new($r, $r), 0.0, [bool]($sweep -gt 180.0), [Windows.Media.SweepDirection]::Clockwise, $true)
+    [void]$fig.Segments.Add($seg)
+    $geo = New-Object Windows.Media.PathGeometry
+    [void]$geo.Figures.Add($fig)
+    $Shape.Data = $geo
+}
+
 function Get-TempInfo([double]$T, [string]$Kind) {
     if ($Kind -eq 'gpu') { $lim = 72, 80, 86 } else { $lim = 70, 82, 88 }
     if ($T -lt 50) { return @{ Brush = (Get-Brush '#4ADE80'); Text = 'Frio' } }
@@ -318,45 +337,62 @@ function Update-SensorUI {
     if (-not $s -or $s.Stamp -eq $script:LastStamp) { return }
     $script:LastStamp = $s.Stamp
 
-    # CPU
+    # CPU: o medidor mostra a temperatura; sem sensor, mostra o uso
     if ($null -ne $s.CpuTemp) {
         $ti = Get-TempInfo $s.CpuTemp 'cpu'
         $UI.CpuTemp.Text = '{0:0}' -f $s.CpuTemp
-        $UI.CpuTemp.Foreground = $ti.Brush
+        $UI.CpuUnit.Text = '°C'
         $UI.CpuTempState.Text = $ti.Text
+        $UI.CpuTempState.Foreground = $ti.Brush
+        Set-GaugeArc $UI.CpuArc $s.CpuTemp 20 100
+        $UI.CpuArc.Stroke = $ti.Brush
+        $UI.SideCpuTemp.Text = '{0:0}°' -f $s.CpuTemp
+        $UI.SideCpuTemp.Foreground = $ti.Brush
         if ($script:CpuHistIsTemp -ne $true) { $script:CpuHist.Clear(); $script:CpuHistIsTemp = $true }
         Push-Hist $script:CpuHist $s.CpuTemp
         Update-Graph $UI.CpuGraph $UI.CpuLine $UI.CpuFill $script:CpuHist 25 100
-    } else {
-        $UI.CpuTemp.Text = '--'
-        $UI.CpuTemp.Foreground = Get-Brush '#6B7488'
-        $UI.CpuTempState.Text = ''
-        if ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) {
-            if ($script:CpuHistIsTemp -ne $false) { $script:CpuHist.Clear(); $script:CpuHistIsTemp = $false }
-            Push-Hist $script:CpuHist $s.CpuLoad
-            Update-Graph $UI.CpuGraph $UI.CpuLine $UI.CpuFill $script:CpuHist 0 100
-        }
+        $UI.CpuGraphLabel.Text = 'temperatura, últimos 2 minutos'
+    } elseif ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) {
+        $UI.CpuTemp.Text = '{0:0}' -f $s.CpuLoad
+        $UI.CpuUnit.Text = '%'
+        $UI.CpuTempState.Text = 'uso (sem sensor)'
+        $UI.CpuTempState.Foreground = Get-Brush '#8C95A8'
+        Set-GaugeArc $UI.CpuArc $s.CpuLoad 0 100
+        $UI.CpuArc.Stroke = Get-Brush '#7C6CFF'
+        $UI.SideCpuTemp.Text = '--'
+        if ($script:CpuHistIsTemp -ne $false) { $script:CpuHist.Clear(); $script:CpuHistIsTemp = $false }
+        Push-Hist $script:CpuHist $s.CpuLoad
+        Update-Graph $UI.CpuGraph $UI.CpuLine $UI.CpuFill $script:CpuHist 0 100
+        $UI.CpuGraphLabel.Text = 'uso, últimos 2 minutos'
     }
-    if ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) { $UI.CpuLoad.Text = '{0:0}%' -f $s.CpuLoad }
-    if ($null -ne $s.CpuPower) { $UI.CpuPower.Text = '{0:0} W' -f $s.CpuPower } else { $UI.CpuPower.Text = '-- W' }
+    if ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) { $UI.CpuLoad.Text = '{0:0}%' -f $s.CpuLoad; $UI.CpuLoadBar.Value = $s.CpuLoad }
+    if ($null -ne $s.CpuPower) { $UI.CpuPower.Text = '{0:0} W' -f $s.CpuPower; $UI.CpuPowerBar.Value = $s.CpuPower } else { $UI.CpuPower.Text = '-- W'; $UI.CpuPowerBar.Value = 0 }
 
     # GPU
     if ($null -ne $s.GpuTemp) {
         $ti = Get-TempInfo $s.GpuTemp 'gpu'
         $UI.GpuTemp.Text = '{0:0}' -f $s.GpuTemp
-        $UI.GpuTemp.Foreground = $ti.Brush
         $UI.GpuTempState.Text = $ti.Text
+        $UI.GpuTempState.Foreground = $ti.Brush
+        Set-GaugeArc $UI.GpuArc $s.GpuTemp 20 100
+        $UI.GpuArc.Stroke = $ti.Brush
+        $UI.SideGpuTemp.Text = '{0:0}°' -f $s.GpuTemp
+        $UI.SideGpuTemp.Foreground = $ti.Brush
         Push-Hist $script:GpuHist $s.GpuTemp
-        Update-Graph $UI.GpuGraph $UI.GpuLine $UI.GpuFill $script:GpuHist 25 95
-        if ($s.GpuName) { $UI.GpuName.Text = ($s.GpuName -replace '^NVIDIA\s+', '') }
-        if ($null -ne $s.GpuLoad) { $UI.GpuLoad.Text = '{0:0}%' -f $s.GpuLoad }
-        if ($null -ne $s.GpuPower) { $UI.GpuPower.Text = '{0:0} W' -f $s.GpuPower } else { $UI.GpuPower.Text = '-- W' }
+        Update-Graph $UI.GpuGraph $UI.GpuLine $UI.GpuFill $script:GpuHist 25 100
+        if ($s.GpuName) { $UI.GpuName.Text = ($s.GpuName -replace '^NVIDIA\s+(GeForce\s+)?', '') }
+        if ($null -ne $s.GpuLoad) { $UI.GpuLoad.Text = '{0:0}%' -f $s.GpuLoad; $UI.GpuLoadBar.Value = $s.GpuLoad }
+        if ($null -ne $s.GpuPower) { $UI.GpuPower.Text = '{0:0} W' -f $s.GpuPower; $UI.GpuPowerBar.Value = $s.GpuPower } else { $UI.GpuPower.Text = '-- W'; $UI.GpuPowerBar.Value = 0 }
+        if ($null -ne $s.VramUsed -and $s.VramTotal) {
+            $UI.GpuVram.Text = '{0:N1} / {1:N0} GB' -f ($s.VramUsed / 1024), ($s.VramTotal / 1024)
+            $UI.GpuVramBar.Value = 100.0 * $s.VramUsed / $s.VramTotal
+        }
         $parts = @()
-        if ($null -ne $s.VramUsed -and $null -ne $s.VramTotal) { $parts += ('VRAM {0:N1} / {1:N1} GB' -f ($s.VramUsed / 1024), ($s.VramTotal / 1024)) }
         if ($null -ne $s.GpuClock) { $parts += ('{0:0} MHz' -f $s.GpuClock) }
         if ($null -ne $s.GpuFan) { $parts += ('ventoinha {0:0}%' -f $s.GpuFan) }
         $UI.GpuExtra.Text = ($parts -join '   ·   ')
     } elseif ($Global:Sync.HasSmi -eq $false) {
+        $UI.GpuTempState.Text = 'sem driver NVIDIA'
         $UI.GpuExtra.Text = 'nvidia-smi não encontrado: instale ou atualize o driver da NVIDIA.'
     }
 
@@ -391,12 +427,12 @@ function Update-CpuSensorInfo($s) {
     $show = $true
     switch ($st) {
         'lhm' {
-            if ($hasTemp) { $UI.CpuSensorInfo.Text = ('Sensor: {0} (LibreHardwareMonitor)' -f $s.CpuTempName); $show = $false }
+            if ($hasTemp) { $UI.CpuSensorInfo.Text = ('Sensor: {0}' -f $s.CpuTempName); $show = $false }
             else { $UI.CpuSensorInfo.Text = 'Sensor carregado, aguardando leitura... Se não aparecer, feche e abra o PC Hub.'; $show = $false }
         }
-        'nopawnio' { $UI.CpuSensorInfo.Text = 'Falta o driver PawnIO para ler a temperatura. Gráfico mostra o uso.' }
-        'nolib' { $UI.CpuSensorInfo.Text = 'Falta a biblioteca do sensor. Gráfico mostra o uso.' }
-        'none' { $UI.CpuSensorInfo.Text = 'Temperatura da CPU precisa do sensor (1 clique). Gráfico mostra o uso.' }
+        'nopawnio' { $UI.CpuSensorInfo.Text = 'Falta o driver PawnIO para ler a temperatura.' }
+        'nolib' { $UI.CpuSensorInfo.Text = 'Falta a biblioteca do sensor de temperatura.' }
+        'none' { $UI.CpuSensorInfo.Text = 'A temperatura da CPU precisa do sensor (1 clique).' }
         'erro' { $UI.CpuSensorInfo.Text = ('Erro no sensor: {0}' -f $Global:Sync.SensorError) }
         default { $UI.CpuSensorInfo.Text = 'Iniciando sensores...'; $show = $false }
     }
