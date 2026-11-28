@@ -254,8 +254,12 @@ try {
 Section '12. Interface (abre a janela, navega por todas as abas e fecha)'
 Remove-Item -LiteralPath (Get-LhmDir) -Recurse -Force -ErrorAction SilentlyContinue
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$env:PCHUB_SCREENSHOTS = '1'   # tira prints de cada aba com números de exemplo (vão como artefato do CI)
 $p = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f (Join-Path $app 'PCHub.ps1')), '-SelfTest') -PassThru -Wait -NoNewWindow
+Remove-Item Env:\PCHUB_SCREENSHOTS
 if ($p.ExitCode -ne 0) { Fail "SelfTest da interface saiu com código $($p.ExitCode)" } else { Write-Host 'ok  interface' }
+$shots = @(Get-ChildItem (Join-Path $HubDataDir 'screens') -Filter *.png -ErrorAction SilentlyContinue)
+Write-Host ("ok  {0} prints salvos" -f $shots.Count)
 
 Write-Host ''
 if ($script:fail -gt 0) { Write-Host "$script:fail problema(s)." -ForegroundColor Red; exit 1 }

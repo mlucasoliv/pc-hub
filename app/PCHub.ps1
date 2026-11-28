@@ -437,6 +437,7 @@ function Start-SystemInfo {
         param($out)
         $i = $out | Select-Object -Last 1
         if (-not $i) { return }
+        if ($Demo) { $i = [pscustomobject]@{ Cpu = 'AMD Ryzen 7 5700X'; Gpu = 'GeForce RTX 5060'; RamGB = 16; Os = 'Windows 11 Pro 24H2'; Board = 'ASUSTeK TUF GAMING B550M-PLUS' } }
         $parts = @($i.Cpu, $i.Gpu, $(if ($i.RamGB) { '{0} GB RAM' -f $i.RamGB }), $i.Os) | Where-Object { $_ }
         $UI.TxtSysLine.Text = ($parts -join '   ·   ')
         $UI.CpuName.Text = $i.Cpu
@@ -1317,13 +1318,57 @@ $Window.Add_SourceInitialized({
     } catch {}
 })
 
+# ------------------------------------------------------------------ modo demonstração (só nos testes: prints com números de exemplo)
+$Demo = [bool]($SelfTest -and $env:PCHUB_SCREENSHOTS)
+
+function Save-Screenshot([string]$Name) {
+    if (-not $Demo) { return }
+    try {
+        $root = $Window.Content
+        $w = [int][math]::Ceiling($root.ActualWidth); $h = [int][math]::Ceiling($root.ActualHeight)
+        $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap $w, $h, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($root)
+        $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+        $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $dir = Join-Path $HubDataDir 'screens'
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $fs = [IO.File]::Create((Join-Path $dir ($Name + '.png')))
+        try { $enc.Save($fs) } finally { $fs.Close() }
+    } catch { Write-HubLog ('print falhou: ' + $_.Exception.Message) }
+}
+
+function Get-DemoSample([int]$T) {
+    return @{
+        Stamp = [DateTime]::Now.Ticks + $T
+        CpuTemp = 66 + 5 * [math]::Sin($T / 5.0) + 1.5 * [math]::Sin($T * 1.7); CpuTempName = 'Core (Tctl/Tdie)'
+        CpuLoad = 41 + 14 * [math]::Sin($T / 3.0); CpuPower = 58 + 6 * [math]::Sin($T / 4.0)
+        GpuName = 'NVIDIA GeForce RTX 5060'; GpuTemp = 61 + 4 * [math]::Sin($T / 6.0) + [math]::Sin($T * 1.3)
+        GpuLoad = 94 + 4 * [math]::Sin($T / 2.0); GpuPower = 131 + 8 * [math]::Sin($T / 3.0)
+        VramUsed = 6120; VramTotal = 8151; GpuClock = 2745; GpuFan = 48
+        RamTotal = 17179869184.0; RamAvail = 6900000000.0; DiskFree = 171e9; DiskTotal = 480e9
+    }
+}
+
+function Start-DemoSensors {
+    $Global:Sync.SensorStatus = 'lhm'
+    $Global:Sync.HasSmi = $true
+    for ($t = -79; $t -le 0; $t++) { $d = Get-DemoSample $t; Push-Hist $script:CpuHist $d.CpuTemp; Push-Hist $script:GpuHist $d.GpuTemp }
+    $script:CpuHistIsTemp = $true
+    $script:DemoT = 0
+    $script:DemoTimer = New-Object Windows.Threading.DispatcherTimer
+    $script:DemoTimer.Interval = [TimeSpan]::FromMilliseconds(1000)
+    $script:DemoTimer.Add_Tick({ $script:DemoT++; $Global:Sync.Sensors = Get-DemoSample $script:DemoT })
+    $script:DemoTimer.Start()
+    $Global:Sync.Sensors = Get-DemoSample 0
+}
+
 $Window.Add_Loaded({
     Update-VersionText
     Build-CleanList
     Build-TweakList
     Build-ToolGrid
     Update-SensorCard
-    Start-SensorLoop
+    if ($Demo) { Start-DemoSensors } else { Start-SensorLoop }
     Start-SystemInfo
     Start-HealthCheck
     if ($Settings.AutoUpdate -and -not $SelfTest) { Start-UpdateCheck }
@@ -1344,17 +1389,17 @@ $Window.Add_Loaded({
             param($sender, $e)
             $script:SelfTestStep++
             switch ($script:SelfTestStep) {
-                1 { $UI.NavClean.IsChecked = $true }
-                2 { $UI.NavTweaks.IsChecked = $true }
-                3 { $UI.NavStartup.IsChecked = $true }
-                4 { $UI.NavUninstall.IsChecked = $true }
-                5 { $UI.UninstSearch.Text = 'a'; $UI.LeftoverNameBox.Text = 'Programa Que Nao Existe' }
-                6 { Start-LeftoverByName }
-                7 { $UI.NavTools.IsChecked = $true }
-                8 { $UI.NavUpdate.IsChecked = $true }
-                9 { $UI.NavDash.IsChecked = $true }
-                { $_ -ge 14 -and @($script:Jobs | Where-Object { $_.Name -ne '_sizes' }).Count -eq 0 } { $sender.Stop(); $Window.Close() }
-                { $_ -ge 40 } { [void]$script:SelfTestErrors.Add('Tempo esgotado esperando tarefas'); $sender.Stop(); $Window.Close() }
+                3 { Save-Screenshot '1-painel'; $UI.NavClean.IsChecked = $true }
+                6 { Save-Screenshot '2-limpeza'; $UI.NavTweaks.IsChecked = $true }
+                7 { Save-Screenshot '3-otimizacoes'; $UI.NavStartup.IsChecked = $true }
+                8 { Save-Screenshot '4-inicializacao'; $UI.NavUninstall.IsChecked = $true }
+                10 { Save-Screenshot '5-desinstalar'; $UI.UninstSearch.Text = 'a'; $UI.LeftoverNameBox.Text = 'Programa Que Nao Existe' }
+                11 { Start-LeftoverByName }
+                13 { Save-Screenshot '6-sobras'; $UI.NavTools.IsChecked = $true }
+                14 { Save-Screenshot '7-ferramentas'; $UI.NavUpdate.IsChecked = $true }
+                16 { Save-Screenshot '8-atualizacao'; $UI.NavDash.IsChecked = $true }
+                { $_ -ge 18 -and @($script:Jobs | Where-Object { $_.Name -ne '_sizes' }).Count -eq 0 } { $sender.Stop(); $Window.Close() }
+                { $_ -ge 60 } { [void]$script:SelfTestErrors.Add('Tempo esgotado esperando tarefas'); $sender.Stop(); $Window.Close() }
             }
         })
         $st.Start()

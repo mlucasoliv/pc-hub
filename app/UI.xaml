@@ -272,7 +272,7 @@
     </LinearGradientBrush>
   </Window.Resources>
 
-  <Grid>
+  <Grid Background="#0E1014">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="230"/>
       <ColumnDefinition Width="*"/>

@@ -15,6 +15,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./tests/Validate.ps1
+      - name: Prints da interface
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prints
+          path: data/screens/*.png
+          if-no-files-found: warn
       - name: Instalador (o mesmo comando que vai no PC)
         shell: powershell
         env:
