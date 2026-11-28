@@ -52,6 +52,7 @@ function Build-HubExe([switch]$Force) {
     $cp.IncludeDebugInformation = $false
     $cp.OutputAssembly = $exe
     [void]$cp.ReferencedAssemblies.Add('System.dll')
+    [void]$cp.ReferencedAssemblies.Add('System.Core.dll')
     [void]$cp.ReferencedAssemblies.Add([psobject].Assembly.Location)
     $cp.CompilerOptions = ('/target:winexe /optimize+ /platform:anycpu /win32icon:"{0}" /win32manifest:"{1}"' -f (Join-Path $Global:HubAppDir 'pchub.ico'), $manifest)
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
