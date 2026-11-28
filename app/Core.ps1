@@ -1,7 +1,7 @@
 ﻿# Core.ps1 - funções base do PC Hub (caminhos, log, registro, atualização, ponto de restauração).
 # Não depende de interface: é carregado pela janela principal, pelo Launcher e pelas tarefas em segundo plano.
 
-$Global:HubVersion = '1.1.0'
+$Global:HubVersion = '1.2.0'
 $Global:HubAppDir  = $PSScriptRoot
 $Global:HubRoot    = Split-Path -Parent $PSScriptRoot
 $Global:HubDataDir = Join-Path $Global:HubRoot 'data'
