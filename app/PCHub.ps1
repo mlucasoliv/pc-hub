@@ -1,0 +1,1118 @@
+﻿#Requires -Version 5.1
+# PC Hub - limpeza, otimização e monitoramento de temperatura para Windows.
+# Janela em WPF; tarefas pesadas rodam em segundo plano para a interface não travar.
+param([switch]$SelfTest)
+
+$ErrorActionPreference = 'Continue'
+$AppDir = $PSScriptRoot
+$PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+# ------------------------------------------------------------------ administrador + STA
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    try { Start-Process -FilePath $PsExe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $PSCommandPath)) } catch {}
+    return
+}
+if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
+    Start-Process -FilePath $PsExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $PSCommandPath))
+    return
+}
+
+. (Join-Path $AppDir 'Core.ps1')
+. (Join-Path $AppDir 'System.ps1')
+. (Join-Path $AppDir 'Cleanup.ps1')
+. (Join-Path $AppDir 'Tweaks.ps1')
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+
+try { Import-HubNative }
+catch {
+    [System.Windows.MessageBox]::Show("Não consegui preparar o PC Hub:`n`n$($_.Exception.Message)", 'PC Hub', 'OK', 'Error') | Out-Null
+    return
+}
+
+# remoção pendente do sensor (a DLL estava em uso na hora de remover)
+$flag = Join-Path $HubDataDir 'remove-lhm.flag'
+if (Test-Path -LiteralPath $flag) {
+    Remove-Item -LiteralPath (Get-LhmDir) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue
+}
+
+$Global:Sync = [hashtable]::Synchronized(@{
+    Log              = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    Sensors          = $null
+    SensorGen        = 0
+    SensorStatus     = 'iniciando'
+    SensorError      = ''
+    Progress         = ''
+    RestorePointDone = $false
+    Stop             = $false
+})
+
+$Settings = Get-HubSettings
+$script:SelfTestErrors = New-Object System.Collections.ArrayList
+Write-HubLog ('PC Hub {0} aberto.' -f $HubVersion)
+
+# ------------------------------------------------------------------ janela
+$xamlText = [IO.File]::ReadAllText((Join-Path $AppDir 'UI.xaml'), [Text.Encoding]::UTF8)
+$Window = [Windows.Markup.XamlReader]::Parse($xamlText)
+$UI = @{}
+foreach ($m in [regex]::Matches($xamlText, '\sx:Name="([A-Za-z0-9_]+)"')) {
+    $n = $m.Groups[1].Value
+    $el = $Window.FindName($n)
+    if ($el) { $UI[$n] = $el }
+}
+try { $Window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri (Join-Path $AppDir 'pchub.ico'))) } catch {}
+
+$NS = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"'
+function New-Xaml([string]$Inner) { return [Windows.Markup.XamlReader]::Parse($Inner) }
+function Esc([string]$s) { if ($null -eq $s) { return '' }; return [Security.SecurityElement]::Escape($s) }
+
+$script:BrushCache = @{}
+function Get-Brush([string]$Hex) {
+    if (-not $script:BrushCache.ContainsKey($Hex)) {
+        $b = New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($Hex))
+        $b.Freeze()
+        $script:BrushCache[$Hex] = $b
+    }
+    return $script:BrushCache[$Hex]
+}
+
+function Add-LogLine([string]$Line) {
+    if (-not $Line) { return }
+    $UI.LogBox.AppendText($Line + "`r`n")
+    if ($UI.LogBox.Text.Length -gt 80000) { $UI.LogBox.Text = $UI.LogBox.Text.Substring($UI.LogBox.Text.Length - 50000) }
+    $UI.LogBox.ScrollToEnd()
+    $UI.TxtStatus.Text = ($Line -replace '^\[\d\d:\d\d:\d\d\]\s*', '')
+    if ($SelfTest -and $Line -cmatch '\] Erro') { [void]$script:SelfTestErrors.Add($Line) }
+}
+
+function Show-Info([string]$Text, [string]$Title = 'PC Hub') {
+    if ($SelfTest) { Write-HubLog ('[mensagem] ' + $Text); return }
+    [System.Windows.MessageBox]::Show($Window, $Text, $Title, 'OK', 'Information') | Out-Null
+}
+
+function Confirm-Action([string]$Text, [string]$Title = 'PC Hub') {
+    if ($SelfTest) { return $false }
+    return ([System.Windows.MessageBox]::Show($Window, $Text, $Title, 'YesNo', 'Question') -eq 'Yes')
+}
+
+# ------------------------------------------------------------------ tarefas em segundo plano
+$script:Jobs = New-Object System.Collections.ArrayList
+$script:JobQueue = New-Object System.Collections.Queue
+$script:BgBoot = @'
+$ErrorActionPreference = 'Continue'
+. (Join-Path $HubAppDirArg 'Core.ps1')
+. (Join-Path $HubAppDirArg 'System.ps1')
+. (Join-Path $HubAppDirArg 'Cleanup.ps1')
+. (Join-Path $HubAppDirArg 'Tweaks.ps1')
+Import-HubNative
+'@
+
+function New-HubRunspace($ArgList) {
+    $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
+    $rs = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
+    $rs.ApartmentState = 'STA'
+    $rs.ThreadOptions = 'ReuseThread'
+    $rs.Open()
+    $rs.SessionStateProxy.SetVariable('Sync', $Global:Sync)
+    $rs.SessionStateProxy.SetVariable('BgArgs', $ArgList)
+    $rs.SessionStateProxy.SetVariable('HubAppDirArg', $AppDir)
+    return $rs
+}
+
+function Start-HubJob {
+    param([string]$Name, [scriptblock]$Script, [object[]]$ArgList = @(), [scriptblock]$OnDone, $Context = $null, [switch]$Exclusive)
+    $job = [pscustomobject]@{ Name = $Name; Script = $Script; ArgList = $ArgList; OnDone = $OnDone; Context = $Context; Exclusive = [bool]$Exclusive; PS = $null; RS = $null; Handle = $null }
+    if ($job.Exclusive -and (Test-ExclusiveRunning)) {
+        $script:JobQueue.Enqueue($job)
+        Write-HubLog ('Na fila: {0}' -f $Name)
+        return
+    }
+    Start-QueuedJob $job
+}
+
+function Start-QueuedJob($Job) {
+    $rs = New-HubRunspace $Job.ArgList
+    $ps = [PowerShell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript($script:BgBoot + "`n" + $Job.Script.ToString())
+    $Job.PS = $ps; $Job.RS = $rs
+    $Job.Handle = $ps.BeginInvoke()
+    [void]$script:Jobs.Add($Job)
+    Update-Busy
+}
+
+function Test-ExclusiveRunning {
+    foreach ($j in $script:Jobs) { if ($j.Exclusive) { return $true } }
+    return $false
+}
+
+$script:BusyTick = 0
+function Update-Busy {
+    $visible = @($script:Jobs | Where-Object { $_.Exclusive -or $_.Name -notlike '_*' })
+    if ($visible.Count -eq 0) { $UI.TxtBusy.Text = ''; return }
+    $script:BusyTick = ($script:BusyTick + 1) % 4
+    $dots = '.' * $script:BusyTick
+    $p = [string]$Global:Sync.Progress
+    if (-not $p) { $p = $visible[0].Name }
+    $UI.TxtBusy.Text = ('{0}{1}' -f $p, $dots)
+}
+
+function Invoke-JobPoll {
+    $line = $null
+    while ($Global:Sync.Log.TryDequeue([ref]$line)) { Add-LogLine $line }
+    for ($i = $script:Jobs.Count - 1; $i -ge 0; $i--) {
+        $j = $script:Jobs[$i]
+        if (-not $j.Handle.IsCompleted) { continue }
+        $out = $null
+        $errs = New-Object System.Collections.ArrayList
+        try { $out = $j.PS.EndInvoke($j.Handle) }
+        catch {
+            $ex = $_.Exception
+            while ($ex.InnerException) { $ex = $ex.InnerException }
+            [void]$errs.Add([string]$ex.Message)
+        }
+        try { foreach ($e in @($j.PS.Streams.Error | Select-Object -First 5)) { [void]$errs.Add($e.ToString()) } } catch {}
+        try { $j.PS.Dispose() } catch {}
+        try { $j.RS.Close(); $j.RS.Dispose() } catch {}
+        $script:Jobs.RemoveAt($i)
+        foreach ($e in $errs) { if ($e) { Write-HubLog ('Erro em "{0}": {1}' -f $j.Name, $e) } }
+        if ($j.Exclusive) { $Global:Sync.Progress = '' }
+        if ($j.OnDone) {
+            try { & $j.OnDone $out $errs $j.Context } catch { Write-HubLog ('Erro ao concluir "{0}": {1}' -f $j.Name, $_.Exception.Message) }
+        }
+    }
+    if (-not (Test-ExclusiveRunning) -and $script:JobQueue.Count -gt 0) { Start-QueuedJob ($script:JobQueue.Dequeue()) }
+    Update-Busy
+}
+
+# ------------------------------------------------------------------ sensores (loop contínuo em segundo plano)
+$script:SensorScript = {
+    $myGen = $BgArgs[0]
+    $lib = $BgArgs[1]
+    $computer = $null
+    $dll = Join-Path $lib 'LibreHardwareMonitorLib.dll'
+    if (Test-Path -LiteralPath $dll) {
+        try {
+            [PCHub.Native]::RegisterResolver($lib)
+            [void][Reflection.Assembly]::LoadFrom($dll)
+            $computer = New-Object LibreHardwareMonitor.Hardware.Computer
+            $computer.IsCpuEnabled = $true
+            $computer.Open()
+            $Sync.SensorStatus = $(if (Test-PawnIO) { 'lhm' } else { 'nopawnio' })
+        } catch {
+            $Sync.SensorStatus = 'erro'
+            $Sync.SensorError = $_.Exception.Message
+            $computer = $null
+        }
+    } else {
+        $Sync.SensorStatus = $(if (Test-PawnIO) { 'nolib' } else { 'none' })
+    }
+    $smi = Find-NvidiaSmi
+    $Sync.HasSmi = [bool]$smi
+    $diskFree = $null; $diskTotal = $null
+    $n = 0
+    while ($Sync.SensorGen -eq $myGen -and -not $Sync.Stop) {
+        $s = @{ Stamp = [DateTime]::Now.Ticks }
+        try { $s.CpuLoad = [PCHub.Native]::CpuUsage() } catch {}
+        try { $mem = [PCHub.Native]::Memory(); $s.RamTotal = [double]$mem[0]; $s.RamAvail = [double]$mem[1] } catch {}
+        if ($computer) {
+            try {
+                foreach ($hw in $computer.Hardware) {
+                    if ($hw.HardwareType.ToString() -ne 'Cpu') { continue }
+                    $hw.Update()
+                    $temps = @($hw.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Temperature' -and $null -ne $_.Value -and $_.Value -gt 0 })
+                    $pick = $temps | Where-Object { $_.Name -match 'Tctl|Tdie|Package' } | Select-Object -First 1
+                    if (-not $pick) { $pick = $temps | Sort-Object Value -Descending | Select-Object -First 1 }
+                    if ($pick) { $s.CpuTemp = [double]$pick.Value; $s.CpuTempName = [string]$pick.Name }
+                    $pw = $hw.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Power' -and $_.Name -match 'Package' -and $null -ne $_.Value } | Select-Object -First 1
+                    if ($pw) { $s.CpuPower = [double]$pw.Value }
+                }
+            } catch {}
+        }
+        if ($smi) {
+            try { $g = Get-NvidiaStats $smi; if ($g) { foreach ($k in $g.Keys) { $s[$k] = $g[$k] } } } catch {}
+        }
+        if ($n % 10 -eq 0) {
+            try { $d = New-Object IO.DriveInfo ($env:SystemDrive); $diskFree = [double]$d.AvailableFreeSpace; $diskTotal = [double]$d.TotalSize } catch {}
+        }
+        $s.DiskFree = $diskFree; $s.DiskTotal = $diskTotal
+        $Sync.Sensors = $s
+        $n++
+        Start-Sleep -Milliseconds 1500
+    }
+    if ($computer) { try { $computer.Close() } catch {} }
+}
+
+$script:SensorRuns = New-Object System.Collections.ArrayList
+function Start-SensorLoop {
+    for ($i = $script:SensorRuns.Count - 1; $i -ge 0; $i--) {
+        $old = $script:SensorRuns[$i]
+        if ($old.Handle.IsCompleted) {
+            try { $old.PS.Dispose(); $old.RS.Close(); $old.RS.Dispose() } catch {}
+            $script:SensorRuns.RemoveAt($i)
+        }
+    }
+    $Global:Sync.SensorGen = [int]$Global:Sync.SensorGen + 1
+    $rs = New-HubRunspace @($Global:Sync.SensorGen, (Get-LhmDir))
+    $ps = [PowerShell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript($script:BgBoot + "`n" + $script:SensorScript.ToString())
+    $h = $ps.BeginInvoke()
+    [void]$script:SensorRuns.Add([pscustomobject]@{ PS = $ps; RS = $rs; Handle = $h })
+}
+
+$HistLen = 80
+$script:CpuHist = New-Object 'System.Collections.Generic.List[double]'
+$script:GpuHist = New-Object 'System.Collections.Generic.List[double]'
+$script:CpuHistIsTemp = $null
+$script:LastStamp = 0
+
+function Push-Hist($List, [double]$Value) {
+    $List.Add($Value)
+    while ($List.Count -gt $HistLen) { $List.RemoveAt(0) }
+}
+
+function Update-Graph($Canvas, $Line, $Fill, $Values, [double]$Min, [double]$Max) {
+    $w = $Canvas.ActualWidth; $h = $Canvas.ActualHeight
+    if ($w -le 0 -or $h -le 0 -or $Values.Count -lt 2) { return }
+    $step = $w / ($HistLen - 1)
+    $x0 = $w - ($Values.Count - 1) * $step
+    $pts = New-Object Windows.Media.PointCollection
+    $fill = New-Object Windows.Media.PointCollection
+    $fill.Add([Windows.Point]::new($x0, $h))
+    for ($i = 0; $i -lt $Values.Count; $i++) {
+        $v = [math]::Max($Min, [math]::Min($Max, $Values[$i]))
+        $y = $h - 3 - (($v - $Min) / ($Max - $Min)) * ($h - 6)
+        $p = [Windows.Point]::new($x0 + $i * $step, $y)
+        $pts.Add($p); $fill.Add($p)
+    }
+    $fill.Add([Windows.Point]::new($w, $h))
+    $Line.Points = $pts
+    $Fill.Points = $fill
+}
+
+function Get-TempInfo([double]$T, [string]$Kind) {
+    if ($Kind -eq 'gpu') { $lim = 72, 80, 86 } else { $lim = 70, 82, 88 }
+    if ($T -lt 50) { return @{ Brush = (Get-Brush '#4ADE80'); Text = 'Frio' } }
+    if ($T -lt $lim[0]) { return @{ Brush = (Get-Brush '#4ADE80'); Text = 'Tranquilo' } }
+    if ($T -lt $lim[1]) { return @{ Brush = (Get-Brush '#FACC15'); Text = 'Normal em jogo' } }
+    if ($T -lt $lim[2]) { return @{ Brush = (Get-Brush '#FB923C'); Text = 'Quente' } }
+    return @{ Brush = (Get-Brush '#F87171'); Text = 'Muito quente' }
+}
+
+function Update-SensorUI {
+    $s = $Global:Sync.Sensors
+    Update-CpuSensorInfo $s
+    if (-not $s -or $s.Stamp -eq $script:LastStamp) { return }
+    $script:LastStamp = $s.Stamp
+
+    # CPU
+    if ($null -ne $s.CpuTemp) {
+        $ti = Get-TempInfo $s.CpuTemp 'cpu'
+        $UI.CpuTemp.Text = '{0:0}' -f $s.CpuTemp
+        $UI.CpuTemp.Foreground = $ti.Brush
+        $UI.CpuTempState.Text = $ti.Text
+        if ($script:CpuHistIsTemp -ne $true) { $script:CpuHist.Clear(); $script:CpuHistIsTemp = $true }
+        Push-Hist $script:CpuHist $s.CpuTemp
+        Update-Graph $UI.CpuGraph $UI.CpuLine $UI.CpuFill $script:CpuHist 25 100
+    } else {
+        $UI.CpuTemp.Text = '--'
+        $UI.CpuTemp.Foreground = Get-Brush '#6B7488'
+        $UI.CpuTempState.Text = ''
+        if ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) {
+            if ($script:CpuHistIsTemp -ne $false) { $script:CpuHist.Clear(); $script:CpuHistIsTemp = $false }
+            Push-Hist $script:CpuHist $s.CpuLoad
+            Update-Graph $UI.CpuGraph $UI.CpuLine $UI.CpuFill $script:CpuHist 0 100
+        }
+    }
+    if ($null -ne $s.CpuLoad -and $s.CpuLoad -ge 0) { $UI.CpuLoad.Text = '{0:0}%' -f $s.CpuLoad }
+    if ($null -ne $s.CpuPower) { $UI.CpuPower.Text = '{0:0} W' -f $s.CpuPower } else { $UI.CpuPower.Text = '-- W' }
+
+    # GPU
+    if ($null -ne $s.GpuTemp) {
+        $ti = Get-TempInfo $s.GpuTemp 'gpu'
+        $UI.GpuTemp.Text = '{0:0}' -f $s.GpuTemp
+        $UI.GpuTemp.Foreground = $ti.Brush
+        $UI.GpuTempState.Text = $ti.Text
+        Push-Hist $script:GpuHist $s.GpuTemp
+        Update-Graph $UI.GpuGraph $UI.GpuLine $UI.GpuFill $script:GpuHist 25 95
+        if ($s.GpuName) { $UI.GpuName.Text = ($s.GpuName -replace '^NVIDIA\s+', '') }
+        if ($null -ne $s.GpuLoad) { $UI.GpuLoad.Text = '{0:0}%' -f $s.GpuLoad }
+        if ($null -ne $s.GpuPower) { $UI.GpuPower.Text = '{0:0} W' -f $s.GpuPower } else { $UI.GpuPower.Text = '-- W' }
+        $parts = @()
+        if ($null -ne $s.VramUsed -and $null -ne $s.VramTotal) { $parts += ('VRAM {0:N1} / {1:N1} GB' -f ($s.VramUsed / 1024), ($s.VramTotal / 1024)) }
+        if ($null -ne $s.GpuClock) { $parts += ('{0:0} MHz' -f $s.GpuClock) }
+        if ($null -ne $s.GpuFan) { $parts += ('ventoinha {0:0}%' -f $s.GpuFan) }
+        $UI.GpuExtra.Text = ($parts -join '   ·   ')
+    } elseif ($Global:Sync.HasSmi -eq $false) {
+        $UI.GpuExtra.Text = 'nvidia-smi não encontrado: instale ou atualize o driver da NVIDIA.'
+    }
+
+    # RAM
+    if ($s.RamTotal) {
+        $used = $s.RamTotal - $s.RamAvail
+        $pct = 100.0 * $used / $s.RamTotal
+        $UI.RamText.Text = '{0:N1} / {1:N1} GB' -f ($used / 1GB), ($s.RamTotal / 1GB)
+        $UI.RamBar.Value = $pct
+        $UI.RamBar.Foreground = $(if ($pct -gt 88) { Get-Brush '#F87171' } elseif ($pct -gt 75) { Get-Brush '#FACC15' } else { Get-Brush '#7C6CFF' })
+        $UI.RamSub.Text = '{0:N0}% em uso' -f $pct
+    }
+
+    # Disco
+    if ($s.DiskTotal) {
+        $usedPct = 100.0 * ($s.DiskTotal - $s.DiskFree) / $s.DiskTotal
+        $UI.DiskLabel.Text = 'DISCO {0}' -f $env:SystemDrive
+        $UI.DiskText.Text = '{0} livres' -f (Format-Bytes $s.DiskFree)
+        $UI.DiskBar.Value = $usedPct
+        $UI.DiskBar.Foreground = $(if ($usedPct -gt 85) { Get-Brush '#F87171' } elseif ($usedPct -gt 75) { Get-Brush '#FACC15' } else { Get-Brush '#7C6CFF' })
+        $UI.DiskSub.Text = '{0:N0}% usado de {1}' -f $usedPct, (Format-Bytes $s.DiskTotal)
+    }
+}
+
+$script:LastSensorStatus = ''
+function Update-CpuSensorInfo($s) {
+    $st = [string]$Global:Sync.SensorStatus
+    $hasTemp = ($s -and $null -ne $s.CpuTemp)
+    $key = '{0}|{1}' -f $st, $hasTemp
+    if ($key -eq $script:LastSensorStatus) { return }
+    $script:LastSensorStatus = $key
+    $show = $true
+    switch ($st) {
+        'lhm' {
+            if ($hasTemp) { $UI.CpuSensorInfo.Text = ('Sensor: {0} (LibreHardwareMonitor)' -f $s.CpuTempName); $show = $false }
+            else { $UI.CpuSensorInfo.Text = 'Sensor carregado, aguardando leitura... Se não aparecer, feche e abra o PC Hub.'; $show = $false }
+        }
+        'nopawnio' { $UI.CpuSensorInfo.Text = 'Falta o driver PawnIO para ler a temperatura. Gráfico mostra o uso.' }
+        'nolib' { $UI.CpuSensorInfo.Text = 'Falta a biblioteca do sensor. Gráfico mostra o uso.' }
+        'none' { $UI.CpuSensorInfo.Text = 'Temperatura da CPU precisa do sensor (1 clique). Gráfico mostra o uso.' }
+        'erro' { $UI.CpuSensorInfo.Text = ('Erro no sensor: {0}' -f $Global:Sync.SensorError) }
+        default { $UI.CpuSensorInfo.Text = 'Iniciando sensores...'; $show = $false }
+    }
+    $UI.BtnCpuSensor.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
+    Update-SensorCard
+}
+
+function Update-SensorCard {
+    $pawn = Test-PawnIO
+    $lib = Test-LhmLib
+    if ($pawn -and $lib) { $UI.SensorStatus.Text = 'Instalado: driver PawnIO e LibreHardwareMonitor presentes.'; $UI.BtnSensorInstall.IsEnabled = $false; $UI.BtnSensorRemove.IsEnabled = $true }
+    elseif ($pawn -or $lib) { $UI.SensorStatus.Text = ('Instalação incompleta: PawnIO {0}, biblioteca {1}.' -f $(if ($pawn) { 'ok' } else { 'faltando' }), $(if ($lib) { 'ok' } else { 'faltando' })); $UI.BtnSensorInstall.IsEnabled = $true; $UI.BtnSensorRemove.IsEnabled = $true }
+    else { $UI.SensorStatus.Text = 'Não instalado.'; $UI.BtnSensorInstall.IsEnabled = $true; $UI.BtnSensorRemove.IsEnabled = $false }
+}
+
+function Install-SensorFromUI {
+    $msg = "Para ler a temperatura do processador o PC Hub vai:`n`n" +
+           "1. Instalar o driver PawnIO pelo winget (assinado, código aberto).`n" +
+           "2. Baixar a biblioteca do LibreHardwareMonitor do GitHub oficial.`n`n" +
+           "Observação: alguns anti-cheats muito rígidos implicam com drivers de hardware. Se algum jogo reclamar, use o botão Remover em Ferramentas.`n`nContinuar?"
+    if (-not (Confirm-Action $msg 'Sensor de temperatura da CPU')) { return }
+    $wasLoaded = [PCHub.Native]::IsAssemblyLoaded('LibreHardwareMonitorLib')
+    Start-HubJob -Name 'Instalando sensor de CPU' -Exclusive -Context $wasLoaded -Script {
+        $Sync.Progress = 'Instalando sensor de CPU'
+        Install-CpuSensor
+    } -OnDone {
+        param($out, $errs, $wasLoaded)
+        Update-SensorCard
+        if ($errs.Count -gt 0) { Show-Info ("Não deu certo:`n`n" + ($errs -join "`n")); return }
+        if ($wasLoaded) { Show-Info 'Sensor instalado. Feche e abra o PC Hub para começar a ler a temperatura.' }
+        else { $script:LastSensorStatus = ''; Start-SensorLoop; Write-HubLog 'Sensor de CPU ativado.' }
+    }
+}
+
+# ------------------------------------------------------------------ painel: informações e saúde
+function Start-SystemInfo {
+    Start-HubJob -Name '_info' -Script { Get-SystemInfo } -OnDone {
+        param($out)
+        $i = $out | Select-Object -Last 1
+        if (-not $i) { return }
+        $parts = @($i.Cpu, $i.Gpu, $(if ($i.RamGB) { '{0} GB RAM' -f $i.RamGB }), $i.Os) | Where-Object { $_ }
+        $UI.TxtSysLine.Text = ($parts -join '   ·   ')
+        $UI.CpuName.Text = $i.Cpu
+        if (-not $UI.GpuName.Text) { $UI.GpuName.Text = $i.Gpu }
+        $UI.SideCpu.Text = $i.Cpu
+        $UI.SideGpu.Text = $i.Gpu
+        $UI.SideOs.Text = $i.Board
+    }
+}
+
+$StatusStyle = @{
+    ok   = @{ Bg = '#264ADE80'; Fg = '#4ADE80'; Glyph = '&#xE73E;' }
+    warn = @{ Bg = '#26FACC15'; Fg = '#FACC15'; Glyph = '&#xE7BA;' }
+    info = @{ Bg = '#268C95A8'; Fg = '#AEB6C8'; Glyph = '&#xE946;' }
+    bad  = @{ Bg = '#26F87171'; Fg = '#F87171'; Glyph = '&#xE711;' }
+}
+
+function Start-HealthCheck {
+    Start-HubJob -Name '_health' -Script { Get-HubHealth } -OnDone {
+        param($out)
+        $UI.HealthList.Children.Clear()
+        $items = @($out | Where-Object { $_ })
+        $order = @{ bad = 0; warn = 1; info = 2; ok = 3 }
+        foreach ($h in ($items | Sort-Object { $order[[string]$_.Status] })) {
+            $st = $StatusStyle[[string]$h.Status]
+            if (-not $st) { $st = $StatusStyle.info }
+            $btnVis = $(if ($h.Action) { 'Visible' } else { 'Collapsed' })
+            $x = @"
+<Border $NS BorderBrush="#222733" BorderThickness="0,1,0,0" Padding="0,12,0,12">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Width="26" Height="26" CornerRadius="13" Background="$($st.Bg)" VerticalAlignment="Top" HorizontalAlignment="Left">
+      <TextBlock Text="$($st.Glyph)" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="$($st.Fg)" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <StackPanel Grid.Column="1">
+      <TextBlock Text="$(Esc $h.Title)" FontWeight="SemiBold" Foreground="#E7EAF0" TextWrapping="Wrap"/>
+      <TextBlock Text="$(Esc $h.Detail)" Foreground="#8C95A8" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    </StackPanel>
+    <Button x:Name="Act" Grid.Column="2" Style="{DynamicResource BtnSmall}" Content="$(Esc $h.ActionLabel)" Margin="14,0,0,0" VerticalAlignment="Center" Visibility="$btnVis"/>
+  </Grid>
+</Border>
+"@
+            $row = New-Xaml $x
+            $btn = $row.FindName('Act')
+            $btn.Tag = [string]$h.Action
+            $btn.Add_Click({ param($sender, $e) Invoke-HealthAction ([string]$sender.Tag) })
+            [void]$UI.HealthList.Children.Add($row)
+        }
+        if ($items.Count -eq 0) {
+            [void]$UI.HealthList.Children.Add((New-Xaml "<TextBlock $NS Text='Não consegui verificar agora.' Foreground='#6B7488' Margin='0,12,0,0'/>"))
+        }
+    }
+}
+
+function Invoke-HealthAction([string]$Action) {
+    if (-not $Action) { return }
+    $kind, $arg = $Action -split ':', 2
+    switch ($kind) {
+        'tweak' { Invoke-TweakToggle $arg $true }
+        'url'   { try { Start-Process $arg } catch { Write-HubLog ('Não consegui abrir {0}' -f $arg) } }
+        'nav'   { if ($arg -eq 'clean') { $UI.NavClean.IsChecked = $true } }
+        'tool'  { Invoke-Tool $arg }
+        'fn'    { if ($arg -eq 'trim') { Start-HubJob -Name 'Ligando TRIM' -Exclusive -Script { Enable-Trim } -OnDone { Start-HealthCheck } } }
+    }
+}
+
+# ------------------------------------------------------------------ limpeza
+$script:CleanRows = [ordered]@{}
+$script:FreedTotal = [double]0
+
+function Build-CleanList {
+    $UI.CleanList.Children.Clear()
+    $script:CleanRows = [ordered]@{}
+    foreach ($c in $Global:HubCleanCategories) {
+        $tag = $(if ($c.Recommended) { '<Border Background="#2A2550" CornerRadius="6" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center"><TextBlock Text="Recomendado" FontSize="11" Foreground="#B9AFFF"/></Border>' } else { '' })
+        $x = @"
+<Border $NS Style="{DynamicResource Card}" Padding="18,14" Margin="0,0,0,10">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+    <CheckBox x:Name="Chk" Style="{DynamicResource Check}">
+      <StackPanel>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="$(Esc $c.Name)" FontSize="14" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+          $tag
+        </StackPanel>
+        <TextBlock Text="$(Esc $c.Desc)" TextWrapping="Wrap" Foreground="#8C95A8" Margin="0,4,0,0"/>
+      </StackPanel>
+    </CheckBox>
+    <TextBlock x:Name="Size" Grid.Column="1" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+  </Grid>
+</Border>
+"@
+        $row = New-Xaml $x
+        $chk = $row.FindName('Chk')
+        $chk.IsChecked = [bool]$c.Recommended
+        $chk.Add_Click({ Update-CleanTotal })
+        $script:CleanRows[$c.Id] = @{ Chk = $chk; Size = $row.FindName('Size'); Bytes = [double]-1 }
+        [void]$UI.CleanList.Children.Add($row)
+    }
+}
+
+function Update-CleanTotal {
+    $sum = [double]0; $unknown = $false
+    foreach ($id in $script:CleanRows.Keys) {
+        $r = $script:CleanRows[$id]
+        if (-not $r.Chk.IsChecked) { continue }
+        if ($r.Bytes -ge 0) { $sum += $r.Bytes } else { $unknown = $true }
+    }
+    $UI.CleanTotal.Text = (Format-Bytes $sum) + $(if ($unknown) { ' +' } else { '' })
+}
+
+$script:Analyzed = $false
+function Start-CleanAnalyze {
+    $script:Analyzed = $true
+    foreach ($id in $script:CleanRows.Keys) { $script:CleanRows[$id].Size.Text = '...' }
+    $UI.BtnAnalyze.IsEnabled = $false
+    Start-HubJob -Name 'Analisando o que dá para limpar' -Script {
+        foreach ($c in $Global:HubCleanCategories) {
+            $Sync.Progress = ('Analisando: {0}' -f $c.Name)
+            $m = Measure-HubCleanCategory $c
+            [pscustomobject]@{ Id = $c.Id; Bytes = [double]$m.Bytes; Files = $m.Files }
+        }
+        $Sync.Progress = ''
+    } -OnDone {
+        param($out)
+        foreach ($o in @($out)) {
+            if (-not $o) { continue }
+            $row = $script:CleanRows[[string]$o.Id]
+            if ($row) {
+                $row.Bytes = [double]$o.Bytes
+                $row.Size.Text = $(if ($o.Bytes -lt 0) { 'varia' } else { Format-Bytes $o.Bytes })
+            }
+        }
+        $UI.BtnAnalyze.IsEnabled = $true
+        Update-CleanTotal
+    }
+}
+
+function Start-Clean {
+    $ids = @($script:CleanRows.Keys | Where-Object { $script:CleanRows[$_].Chk.IsChecked })
+    if ($ids.Count -eq 0) { Show-Info 'Marque pelo menos um item para limpar.'; return }
+    if ($ids -contains 'recycle' -and -not (Confirm-Action 'A Lixeira vai ser esvaziada de vez. Continuar?')) { return }
+    if ($ids -contains 'winsxs' -and -not (Confirm-Action 'A limpeza profunda do Windows demora de 5 a 15 minutos. Pode continuar usando o PC enquanto isso. Continuar?')) { return }
+    $UI.BtnClean.IsEnabled = $false
+    Start-HubJob -Name 'Limpando' -Exclusive -ArgList @(, $ids) -Script {
+        $ids = @($BgArgs[0]); $i = 0
+        foreach ($id in $ids) {
+            $i++
+            $c = Get-HubCleanCategory $id
+            $Sync.Progress = ('Limpando: {0} ({1}/{2})' -f $c.Name, $i, $ids.Count)
+            $r = Invoke-HubCleanCategory $c
+            if ($r.Error) { Write-HubLog ('{0}: {1}' -f $c.Name, $r.Error) }
+            else {
+                $skip = $(if ($r.Failed -gt 0) { ' ({0} em uso, pulados)' -f $r.Failed } else { '' })
+                Write-HubLog ('{0}: {1} liberados{2}' -f $c.Name, (Format-Bytes $r.Bytes), $skip)
+            }
+            $r
+        }
+    } -OnDone {
+        param($out)
+        $sum = [double]0
+        foreach ($o in @($out)) { if ($o) { $sum += [double]$o.Bytes } }
+        Add-Freed $sum
+        $UI.BtnClean.IsEnabled = $true
+        Write-HubLog ('Limpeza concluída: {0} liberados.' -f (Format-Bytes $sum))
+        Show-Info ('Limpeza concluída: {0} liberados.' -f (Format-Bytes $sum))
+        Start-CleanAnalyze
+    }
+}
+
+function Add-Freed([double]$Bytes) {
+    $script:FreedTotal += $Bytes
+    $UI.FreedText.Text = Format-Bytes $script:FreedTotal
+    $UI.FreedSub.Text = ('Última limpeza às {0:HH:mm}.' -f (Get-Date))
+}
+
+# ------------------------------------------------------------------ otimizações
+$script:TweakRows = @{}
+
+function Build-TweakList {
+    $UI.TweakList.Children.Clear()
+    $script:TweakRows = @{}
+    foreach ($g in $Global:HubTweakGroups) {
+        [void]$UI.TweakList.Children.Add((New-Xaml "<TextBlock $NS Text='$(Esc $g)' FontSize='15' FontWeight='SemiBold' Foreground='#B9AFFF' Margin='2,10,0,10'/>"))
+        foreach ($t in ($Global:HubTweaks | Where-Object { $_.Group -eq $g })) {
+            $tags = ''
+            if ($t.Recommended) { $tags += '<Border Background="#2A2550" CornerRadius="6" Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center"><TextBlock Text="Recomendado" FontSize="11" Foreground="#B9AFFF"/></Border>' }
+            $rt = Get-RestartText $t.Restart
+            if ($rt) { $tags += ('<Border Background="#2A2A22" CornerRadius="6" Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center"><TextBlock Text="{0}" FontSize="11" Foreground="#E5D58A"/></Border>' -f (Esc $rt)) }
+            $x = @"
+<Border $NS Style="{DynamicResource Card}" Padding="18,14" Margin="0,0,0,10">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel>
+      <WrapPanel>
+        <TextBlock Text="$(Esc $t.Name)" FontSize="14" FontWeight="SemiBold" Foreground="#E7EAF0" Margin="0,0,10,0" VerticalAlignment="Center"/>
+        $tags
+      </WrapPanel>
+      <TextBlock Text="$(Esc $t.Desc)" TextWrapping="Wrap" Foreground="#8C95A8" Margin="0,6,0,0"/>
+    </StackPanel>
+    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
+      <TextBlock x:Name="State" Text="" Foreground="#8C95A8" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="64" TextAlignment="Right"/>
+      <CheckBox x:Name="Toggle" Style="{DynamicResource Switch}" VerticalAlignment="Center"/>
+    </StackPanel>
+  </Grid>
+</Border>
+"@
+            $row = New-Xaml $x
+            $tg = $row.FindName('Toggle')
+            $tg.Tag = $t.Id
+            $tg.Add_Click({ param($sender, $e) Invoke-TweakToggle ([string]$sender.Tag) ([bool]$sender.IsChecked) })
+            $script:TweakRows[$t.Id] = @{ Toggle = $tg; State = $row.FindName('State') }
+            [void]$UI.TweakList.Children.Add($row)
+        }
+    }
+    Update-AllTweakRows
+}
+
+function Update-TweakRow([string]$Id) {
+    $row = $script:TweakRows[$Id]
+    $t = Get-HubTweak $Id
+    if (-not $row -or -not $t) { return }
+    $on = Test-HubTweak $t
+    $row.Toggle.IsChecked = $on
+    $row.Toggle.IsEnabled = $true
+    $row.State.Text = $(if ($on) { 'Ativo' } else { '' })
+    $row.State.Foreground = Get-Brush '#8C95A8'
+}
+
+function Update-AllTweakRows { foreach ($id in @($script:TweakRows.Keys)) { Update-TweakRow $id } }
+
+function Invoke-TweakToggle([string]$Id, [bool]$Enable) {
+    $t = Get-HubTweak $Id
+    if (-not $t) { return }
+    $row = $script:TweakRows[$Id]
+    if ($row) { $row.Toggle.IsEnabled = $false; $row.State.Text = $(if ($Enable) { 'Aplicando' } else { 'Desfazendo' }) }
+    Start-HubJob -Name ('Ajuste: {0}' -f $t.Name) -Exclusive -Context $Id -ArgList @($Id, $Enable, [bool]$Settings.RestorePoint) -Script {
+        $t = Get-HubTweak $BgArgs[0]
+        if ($BgArgs[1]) {
+            if ($BgArgs[2]) { Confirm-SessionRestorePoint }
+            $Sync.Progress = ('Aplicando: {0}' -f $t.Name)
+            Enable-HubTweak $t
+        } else {
+            $Sync.Progress = ('Desfazendo: {0}' -f $t.Name)
+            Disable-HubTweak $t
+        }
+    } -OnDone {
+        param($out, $errs, $id)
+        Update-TweakRow $id
+        $t = Get-HubTweak $id
+        $rt = Get-RestartText $t.Restart
+        if ($rt -and $errs.Count -eq 0) { Write-HubLog ('Para valer: {0} ({1}).' -f $rt.ToLower(), $t.Name) }
+        Start-HealthCheck
+    }
+}
+
+function Start-ApplyRecommended {
+    $todo = @($Global:HubTweaks | Where-Object { $_.Recommended -and -not (Test-HubTweak $_) })
+    if ($todo.Count -eq 0) { Show-Info 'Todas as otimizações recomendadas já estão ativas.'; return }
+    $list = ($todo | ForEach-Object { '  • ' + $_.Name }) -join "`n"
+    if (-not (Confirm-Action ("Aplicar estas otimizações?`n`n$list`n`nTodas podem ser desfeitas no interruptor."))) { return }
+    Start-TweakBatch @($todo | ForEach-Object { $_.Id })
+}
+
+function Start-TweakBatch([string[]]$Ids) {
+    foreach ($id in $Ids) { $r = $script:TweakRows[$id]; if ($r) { $r.Toggle.IsEnabled = $false; $r.State.Text = 'Na fila' } }
+    Start-HubJob -Name 'Aplicando otimizações' -Exclusive -ArgList @(@($Ids), [bool]$Settings.RestorePoint) -Script {
+        $ids = @($BgArgs[0])
+        if ($BgArgs[1]) { Confirm-SessionRestorePoint }
+        $restart = @()
+        foreach ($id in $ids) {
+            $t = Get-HubTweak $id
+            $Sync.Progress = ('Aplicando: {0}' -f $t.Name)
+            try { Enable-HubTweak $t; if ($t.Restart) { $restart += (Get-RestartText $t.Restart) } }
+            catch { Write-HubLog ('Falhou: {0}: {1}' -f $t.Name, $_.Exception.Message) }
+        }
+        [pscustomobject]@{ Count = $ids.Count; Restart = @($restart | Select-Object -Unique) }
+    } -OnDone {
+        param($out)
+        Update-AllTweakRows
+        Start-HealthCheck
+        $r = $out | Select-Object -Last 1
+        $extra = $(if ($r -and @($r.Restart).Count -gt 0) { "`n`nAlguns ajustes só valem depois de: " + (@($r.Restart) -join ', ').ToLower() + '.' } else { '' })
+        Show-Info ('Otimizações aplicadas.' + $extra)
+    }
+}
+
+# ------------------------------------------------------------------ otimização rápida (um clique)
+function Start-QuickOptimize {
+    $cats = @($Global:HubCleanCategories | Where-Object { $_.Recommended })
+    $tws = @($Global:HubTweaks | Where-Object { $_.Recommended -and -not (Test-HubTweak $_) })
+    $msg = "A Otimização rápida vai:`n`n"
+    if ($Settings.RestorePoint -and $tws.Count -gt 0) { $msg += "• Criar um ponto de restauração`n" }
+    $msg += "• Limpar: " + (($cats | ForEach-Object { $_.Name }) -join ', ') + "`n"
+    if ($tws.Count -gt 0) { $msg += "• Aplicar $($tws.Count) otimização(ões):`n" + (($tws | ForEach-Object { '     - ' + $_.Name }) -join "`n") + "`n" }
+    else { $msg += "• Otimizações recomendadas: já estão todas ativas`n" }
+    $msg += "`nTudo pode ser desfeito na aba Otimizações. Continuar?"
+    if (-not (Confirm-Action $msg 'Otimização rápida')) { return }
+    $UI.BtnQuick.IsEnabled = $false
+    Start-HubJob -Name 'Otimização rápida' -Exclusive -ArgList @(@($cats | ForEach-Object { $_.Id }), @($tws | ForEach-Object { $_.Id }), [bool]$Settings.RestorePoint) -Script {
+        $catIds = @($BgArgs[0]); $twIds = @($BgArgs[1])
+        if ($BgArgs[2] -and $twIds.Count -gt 0) { Confirm-SessionRestorePoint }
+        $freed = [double]0; $i = 0
+        foreach ($id in $catIds) {
+            $i++
+            $c = Get-HubCleanCategory $id
+            $Sync.Progress = ('Limpando: {0} ({1}/{2})' -f $c.Name, $i, $catIds.Count)
+            $r = Invoke-HubCleanCategory $c
+            if ($r.Error) { Write-HubLog ('{0}: {1}' -f $c.Name, $r.Error) } else { Write-HubLog ('{0}: {1} liberados' -f $c.Name, (Format-Bytes $r.Bytes)); $freed += $r.Bytes }
+        }
+        $restart = @(); $ok = 0
+        foreach ($id in $twIds) {
+            $t = Get-HubTweak $id
+            $Sync.Progress = ('Aplicando: {0}' -f $t.Name)
+            try { Enable-HubTweak $t; $ok++; if ($t.Restart) { $restart += (Get-RestartText $t.Restart) } }
+            catch { Write-HubLog ('Falhou: {0}: {1}' -f $t.Name, $_.Exception.Message) }
+        }
+        [pscustomobject]@{ Freed = $freed; Tweaks = $ok; Restart = @($restart | Select-Object -Unique) }
+    } -OnDone {
+        param($out)
+        $UI.BtnQuick.IsEnabled = $true
+        $r = $out | Select-Object -Last 1
+        if (-not $r) { return }
+        Add-Freed $r.Freed
+        Update-AllTweakRows
+        Start-HealthCheck
+        if ($script:Analyzed) { Start-CleanAnalyze }
+        $msg = 'Pronto! {0} liberados e {1} otimização(ões) aplicada(s).' -f (Format-Bytes $r.Freed), $r.Tweaks
+        if (@($r.Restart).Count -gt 0) { $msg += "`n`nReinicie o PC para todos os ajustes valerem." }
+        Write-HubLog ('Otimização rápida concluída: {0} liberados, {1} ajustes.' -f (Format-Bytes $r.Freed), $r.Tweaks)
+        Show-Info $msg 'Otimização rápida'
+    }
+}
+
+# ------------------------------------------------------------------ inicialização
+function Build-StartupList {
+    $UI.StartupList.Children.Clear()
+    $items = @(Get-StartupItems)
+    if ($items.Count -eq 0) {
+        [void]$UI.StartupList.Children.Add((New-Xaml "<TextBlock $NS Text='Nenhum programa na inicialização.' Foreground='#6B7488'/>"))
+        return
+    }
+    foreach ($it in $items) {
+        $hint = $(if ($it.Hint) { '<TextBlock Text="' + (Esc $it.Hint) + '" Foreground="#E5D58A" FontSize="12" Margin="0,4,0,0"/>' } else { '' })
+        $x = @"
+<Border $NS Style="{DynamicResource Card}" Padding="18,12" Margin="0,0,0,8">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel>
+      <TextBlock Text="$(Esc $it.Name)" FontSize="14" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+      <TextBlock Text="$(Esc $it.Command)" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+      <TextBlock Text="$(Esc $it.Location)" Foreground="#8C95A8" FontSize="11" Margin="0,3,0,0"/>
+      $hint
+    </StackPanel>
+    <CheckBox x:Name="Toggle" Grid.Column="1" Style="{DynamicResource Switch}" VerticalAlignment="Center" Margin="18,0,0,0"/>
+  </Grid>
+</Border>
+"@
+        $row = New-Xaml $x
+        $tg = $row.FindName('Toggle')
+        $tg.IsChecked = [bool]$it.Enabled
+        $tg.Tag = $it
+        $tg.Add_Click({
+            param($sender, $e)
+            try { Set-StartupItemEnabled $sender.Tag ([bool]$sender.IsChecked) }
+            catch { Write-HubLog ('Erro na inicialização: {0}' -f $_.Exception.Message); $sender.IsChecked = -not $sender.IsChecked }
+        })
+        [void]$UI.StartupList.Children.Add($row)
+    }
+}
+
+# ------------------------------------------------------------------ ferramentas
+$ToolDefs = @(
+    @{ Id = 'restore';     Glyph = '&#xE81C;'; Title = 'Criar ponto de restauração'; Desc = 'Uma "foto" do sistema para voltar atrás se algo der errado.' },
+    @{ Id = 'sfc';         Glyph = '&#xE9D9;'; Title = 'Verificar arquivos do Windows'; Desc = 'Roda o SFC /scannow numa janela própria (5 a 15 min).' },
+    @{ Id = 'dism';        Glyph = '&#xE90F;'; Title = 'Reparar imagem do Windows'; Desc = 'DISM /RestoreHealth. Use se o SFC achar erros que não consegue corrigir.' },
+    @{ Id = 'trim';        Glyph = '&#xE72C;'; Title = 'Otimizar SSD (TRIM agora)'; Desc = 'Manda o TRIM no disco do sistema. Rápido e seguro.' },
+    @{ Id = 'dns';         Glyph = '&#xE774;'; Title = 'Limpar cache de DNS'; Desc = 'Ajuda quando um site não abre depois de trocar de rede.' },
+    @{ Id = 'explorer';    Glyph = '&#xE8B7;'; Title = 'Reiniciar o Explorer'; Desc = 'Aplica ajustes da barra de tarefas e da busca sem reiniciar o PC.' },
+    @{ Id = 'winget';      Glyph = '&#xE896;'; Title = 'Atualizar todos os programas'; Desc = 'winget upgrade --all numa janela própria.' },
+    @{ Id = 'nvidia';      Glyph = '&#xE7F4;'; Title = 'Painel de Controle NVIDIA'; Desc = 'Configurações 3D, G-SYNC e resolução.' },
+    @{ Id = 'graphics';    Glyph = '&#xE713;'; Title = 'Configurações de gráficos'; Desc = 'HAGS, VRR e qual GPU cada programa usa.' },
+    @{ Id = 'display';     Glyph = '&#xE7F4;'; Title = 'Taxa de atualização do monitor'; Desc = 'Confira se o monitor está nos Hz máximos (144, 165...).' },
+    @{ Id = 'reliability'; Glyph = '&#xE7BA;'; Title = 'Histórico de travamentos'; Desc = 'Monitor de Confiabilidade: crashes e erros dia a dia.' },
+    @{ Id = 'rstrui';      Glyph = '&#xE7A7;'; Title = 'Restaurar o sistema'; Desc = 'Voltar para um ponto de restauração anterior.' },
+    @{ Id = 'devmgmt';     Glyph = '&#xE713;'; Title = 'Gerenciador de dispositivos'; Desc = 'Drivers e hardware.' },
+    @{ Id = 'datadir';     Glyph = '&#xE838;'; Title = 'Pasta de dados do PC Hub'; Desc = 'Log completo e backup dos valores originais dos ajustes.' }
+)
+
+function Build-ToolGrid {
+    $UI.ToolGrid.Children.Clear()
+    foreach ($t in $ToolDefs) {
+        $x = @"
+<Button $NS Style="{DynamicResource ToolBtn}" Margin="0,0,12,12">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Width="32" Height="32" CornerRadius="9" Background="#222739" VerticalAlignment="Top" HorizontalAlignment="Left">
+      <TextBlock Text="$($t.Glyph)" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="#B9AFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <StackPanel Grid.Column="1">
+      <TextBlock Text="$(Esc $t.Title)" FontWeight="SemiBold" Foreground="#E7EAF0" TextWrapping="Wrap"/>
+      <TextBlock Text="$(Esc $t.Desc)" Foreground="#8C95A8" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    </StackPanel>
+  </Grid>
+</Button>
+"@
+        $b = New-Xaml $x
+        $b.Tag = $t.Id
+        $b.Add_Click({ param($sender, $e) Invoke-Tool ([string]$sender.Tag) })
+        [void]$UI.ToolGrid.Children.Add($b)
+    }
+}
+
+function Invoke-Tool([string]$Id) {
+    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    try {
+        switch ($Id) {
+            'restore' {
+                Start-HubJob -Name 'Criando ponto de restauração' -Exclusive -Script {
+                    $Sync.Progress = 'Criando ponto de restauração'
+                    if (New-HubRestorePoint 'PC Hub - ponto manual') { Write-HubLog 'Ponto de restauração criado.' }
+                }
+            }
+            'sfc'      { Start-Process -FilePath $cmd -ArgumentList '/k title Verificando arquivos do Windows & sfc /scannow' }
+            'dism'     { Start-Process -FilePath $cmd -ArgumentList '/k title Reparando imagem do Windows & DISM /Online /Cleanup-Image /RestoreHealth' }
+            'winget'   { Start-Process -FilePath $cmd -ArgumentList '/k title Atualizando programas & winget upgrade --all --accept-source-agreements --accept-package-agreements' }
+            'trim' {
+                Start-HubJob -Name 'TRIM do SSD' -Exclusive -Script {
+                    $d = $env:SystemDrive.Substring(0, 1)
+                    try { Optimize-Volume -DriveLetter $d -ReTrim -ErrorAction Stop; Write-HubLog ('TRIM executado no disco {0}:' -f $d) }
+                    catch { Write-HubLog ('TRIM falhou: {0}' -f $_.Exception.Message) }
+                }
+            }
+            'dns'      { [void](Invoke-Exe 'ipconfig.exe' '/flushdns'); Write-HubLog 'Cache de DNS limpo.' }
+            'explorer' {
+                Start-HubJob -Name 'Reiniciando o Explorer' -Script {
+                    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 4
+                    if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+                    Write-HubLog 'Explorer reiniciado.'
+                }
+            }
+            'nvidia' {
+                $cpl = Join-Path $env:ProgramFiles 'NVIDIA Corporation\Control Panel Client\nvcplui.exe'
+                $app = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe'
+                if (Test-Path -LiteralPath $cpl) { Start-Process -FilePath $cpl }
+                else {
+                    try { Start-Process 'shell:AppsFolder\NVIDIACorp.NVIDIAControlPanel_56jk47atcj7ve!NVIDIACorp.NVIDIAControlPanel' -ErrorAction Stop }
+                    catch { if (Test-Path -LiteralPath $app) { Start-Process -FilePath $app } else { Write-HubLog 'Painel da NVIDIA não encontrado.' } }
+                }
+            }
+            'graphics'    { Start-Process 'ms-settings:display-advancedgraphics' }
+            'display'     { Start-Process 'ms-settings:display-advanced' }
+            'reliability' { Start-Process -FilePath 'perfmon.exe' -ArgumentList '/rel' }
+            'rstrui'      { Start-Process -FilePath 'rstrui.exe' }
+            'devmgmt'     { Start-Process -FilePath 'devmgmt.msc' }
+            'datadir'     { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $HubDataDir) }
+        }
+    } catch {
+        Write-HubLog ('Erro ao abrir {0}: {1}' -f $Id, $_.Exception.Message)
+    }
+}
+
+# ------------------------------------------------------------------ atualização
+$script:PendingUpdate = $null
+
+function Update-VersionText {
+    $st = Get-HubState
+    $short = $(if ($st.sha) { $st.sha.Substring(0, 7) } else { 'local' })
+    $UI.TxtVersion.Text = ('v{0} · {1}' -f $HubVersion, $short)
+    $UI.TxtUpdVersion.Text = ('{0} ({1})' -f $HubVersion, $short)
+    $date = ''
+    if ($st.date) { try { $date = ' — ' + ([DateTime]::Parse($st.date).ToLocalTime().ToString('dd/MM/yyyy HH:mm')) } catch {} }
+    $UI.TxtUpdMessage.Text = ([string]$st.message + $date)
+}
+
+function Start-UpdateCheck([bool]$Manual = $false) {
+    $UI.TxtUpdStatus.Text = 'Procurando versão nova...'
+    Start-HubJob -Name '_update' -Context $Manual -Script { try { Test-HubUpdate } catch { Write-HubLog ('Atualização: não consegui verificar ({0})' -f $_.Exception.Message) } } -OnDone {
+        param($out, $errs, $manual)
+        $u = $out | Select-Object -Last 1
+        if (-not $u) {
+            $UI.TxtUpdStatus.Text = 'Não consegui falar com o GitHub agora.'
+            return
+        }
+        if ($u.Available) {
+            $script:PendingUpdate = $u
+            $UI.TxtUpdStatus.Text = ('Versão nova: {0}' -f $u.Message)
+            $UI.BtnApplyUpdate.IsEnabled = $true
+            $UI.TxtBanner.Text = ('Nova versão do PC Hub: {0}' -f $u.Message)
+            $UI.UpdateBanner.Visibility = 'Visible'
+        } else {
+            $UI.TxtUpdStatus.Text = ('Você está na versão mais nova (verificado às {0:HH:mm}).' -f (Get-Date))
+            $UI.BtnApplyUpdate.IsEnabled = $false
+        }
+    }
+}
+
+function Start-Changelog {
+    Start-HubJob -Name '_changelog' -Script { try { Get-HubChangelog 12 } catch { } } -OnDone {
+        param($out)
+        $UI.ChangelogList.Children.Clear()
+        $cur = (Get-HubState).sha
+        $list = @($out | Where-Object { $_ })
+        if ($list.Count -eq 0) { [void]$UI.ChangelogList.Children.Add((New-Xaml "<TextBlock $NS Text='Não consegui carregar o histórico.' Foreground='#6B7488' Margin='0,8,0,0'/>")); return }
+        foreach ($c in $list) {
+            $d = ''
+            try { $d = [DateTime]::Parse($c.Date).ToLocalTime().ToString('dd/MM HH:mm') } catch {}
+            $mark = $(if ($c.Sha -eq $cur) { '  (instalada)' } else { '' })
+            $x = @"
+<Border $NS BorderBrush="#222733" BorderThickness="0,1,0,0" Padding="0,9">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="80"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <TextBlock Text="$(Esc $d)" Foreground="#8C95A8"/>
+    <TextBlock Grid.Column="1" Text="$($c.Sha.Substring(0,7))" Foreground="#6B7488" FontFamily="Cascadia Mono, Consolas"/>
+    <TextBlock Grid.Column="2" Text="$(Esc ($c.Message + $mark))" Foreground="#E7EAF0" TextWrapping="Wrap"/>
+  </Grid>
+</Border>
+"@
+            [void]$UI.ChangelogList.Children.Add((New-Xaml $x))
+        }
+    }
+}
+
+function Start-ApplyUpdate {
+    $u = $script:PendingUpdate
+    if (-not $u) { return }
+    if (Test-ExclusiveRunning) { Show-Info 'Espere a tarefa atual terminar antes de atualizar.'; return }
+    $UI.BtnApplyUpdate.IsEnabled = $false
+    $UI.BtnBannerUpdate.IsEnabled = $false
+    Start-HubJob -Name 'Atualizando o PC Hub' -Exclusive -ArgList @(, $u) -Script {
+        $Sync.Progress = 'Baixando atualização'
+        Install-HubUpdate $BgArgs[0]
+        $true
+    } -OnDone {
+        param($out, $errs)
+        if ($errs.Count -gt 0 -or -not ($out | Select-Object -Last 1)) {
+            $UI.BtnApplyUpdate.IsEnabled = $true; $UI.BtnBannerUpdate.IsEnabled = $true
+            Show-Info ("A atualização falhou:`n`n" + ($errs -join "`n"))
+            return
+        }
+        $script:Restarting = $true
+        Start-Process -FilePath $PsExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f (Join-Path $AppDir 'Launcher.ps1')), '-NoUpdate')
+        $Window.Close()
+    }
+}
+
+# ------------------------------------------------------------------ eventos
+$script:PageLoaded = @{}
+function Show-Page([int]$Index) {
+    $UI.Pages.SelectedIndex = $Index
+    if ($script:PageLoaded[$Index]) { return }
+    $script:PageLoaded[$Index] = $true
+    switch ($Index) {
+        1 { if (-not $script:Analyzed) { Start-CleanAnalyze } }
+        3 { Build-StartupList }
+        5 { Start-Changelog }
+    }
+}
+
+$navs = @('NavDash', 'NavClean', 'NavTweaks', 'NavStartup', 'NavTools', 'NavUpdate')
+foreach ($nv in $navs) {
+    $UI[$nv].Add_Checked({ param($sender, $e) Show-Page ([array]::IndexOf($navs, [string]$sender.Name)) })
+}
+
+$UI.BtnQuick.Add_Click({ Start-QuickOptimize })
+$UI.BtnHealth.Add_Click({ $UI.HealthList.Children.Clear(); [void]$UI.HealthList.Children.Add((New-Xaml "<TextBlock $NS Text='Verificando...' Foreground='#6B7488' Margin='0,12,0,0'/>")); Start-HealthCheck })
+$UI.BtnAnalyze.Add_Click({ Start-CleanAnalyze })
+$UI.BtnClean.Add_Click({ Start-Clean })
+$UI.BtnApplyRecommended.Add_Click({ Start-ApplyRecommended })
+$UI.BtnStartupRefresh.Add_Click({ Build-StartupList })
+$UI.BtnCpuSensor.Add_Click({ Install-SensorFromUI })
+$UI.BtnSensorInstall.Add_Click({ Install-SensorFromUI })
+$UI.BtnSensorRemove.Add_Click({
+    if (-not (Confirm-Action 'Remover o driver PawnIO e a biblioteca do sensor? A temperatura da CPU deixa de aparecer.')) { return }
+    $Global:Sync.SensorGen = [int]$Global:Sync.SensorGen + 1   # para o loop atual
+    Start-HubJob -Name 'Removendo sensor de CPU' -Exclusive -Script { Start-Sleep -Seconds 2; Uninstall-CpuSensor } -OnDone {
+        $script:LastSensorStatus = ''
+        Update-SensorCard
+        Start-SensorLoop
+    }
+})
+$UI.BtnOpenLog.Add_Click({ if (Test-Path -LiteralPath $HubLogFile) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $HubLogFile) } })
+$UI.BtnCheckUpdate.Add_Click({ Start-UpdateCheck $true; Start-Changelog })
+$UI.BtnApplyUpdate.Add_Click({ Start-ApplyUpdate })
+$UI.BtnBannerUpdate.Add_Click({ Start-ApplyUpdate })
+$UI.BtnOpenRepo.Add_Click({ $c = Get-HubConfig; if ($c.owner) { Start-Process ('https://github.com/{0}/{1}' -f $c.owner, $c.repo) } })
+
+$UI.ChkAutoUpdate.IsChecked = [bool]$Settings.AutoUpdate
+$UI.ChkRestorePoint.IsChecked = [bool]$Settings.RestorePoint
+$UI.ChkAutoUpdate.Add_Click({ $Settings.AutoUpdate = [bool]$UI.ChkAutoUpdate.IsChecked; Save-HubSettings $Settings })
+$UI.ChkRestorePoint.Add_Click({ $Settings.RestorePoint = [bool]$UI.ChkRestorePoint.IsChecked; Save-HubSettings $Settings })
+
+# timers
+$jobTimer = New-Object Windows.Threading.DispatcherTimer
+$jobTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$script:LastTickError = ''
+function Write-TickError([string]$Where, $Err) {
+    $msg = '{0}: {1}' -f $Where, $Err.Exception.Message
+    if ($msg -ne $script:LastTickError) { $script:LastTickError = $msg; Write-HubLog ('Erro no ciclo de ' + $msg) }
+}
+$jobTimer.Add_Tick({ try { Invoke-JobPoll } catch { Write-TickError 'tarefas' $_ } })
+
+$sensorTimer = New-Object Windows.Threading.DispatcherTimer
+$sensorTimer.Interval = [TimeSpan]::FromMilliseconds(1000)
+$sensorTimer.Add_Tick({ try { Update-SensorUI } catch { Write-TickError 'sensores' $_ } })
+
+$updateTimer = New-Object Windows.Threading.DispatcherTimer
+$updateTimer.Interval = [TimeSpan]::FromMinutes(20)
+$updateTimer.Add_Tick({ if ($Settings.AutoUpdate -and -not $script:PendingUpdate) { Start-UpdateCheck } })
+
+$Window.Dispatcher.Add_UnhandledException({
+    param($sender, $e)
+    Write-HubLog ('Erro inesperado: {0}' -f $e.Exception.Message)
+    $e.Handled = $true
+})
+
+$Window.Add_SourceInitialized({
+    try {
+        $hwnd = (New-Object Windows.Interop.WindowInteropHelper($Window)).Handle
+        [PCHub.Native]::StyleWindow($hwnd, 0x0014100E)   # cor da barra de título = fundo (#0E1014 em BGR)
+    } catch {}
+})
+
+$Window.Add_Loaded({
+    Update-VersionText
+    Build-CleanList
+    Build-TweakList
+    Build-ToolGrid
+    Update-SensorCard
+    Start-SensorLoop
+    Start-SystemInfo
+    Start-HealthCheck
+    if ($Settings.AutoUpdate -and -not $SelfTest) { Start-UpdateCheck }
+    $jobTimer.Start(); $sensorTimer.Start(); $updateTimer.Start()
+    if ($SelfTest) {
+        $script:SelfTestStep = 0
+        $st = New-Object Windows.Threading.DispatcherTimer
+        $st.Interval = [TimeSpan]::FromSeconds(2)
+        $st.Add_Tick({
+            param($sender, $e)
+            $script:SelfTestStep++
+            switch ($script:SelfTestStep) {
+                1 { $UI.NavClean.IsChecked = $true }
+                2 { $UI.NavTweaks.IsChecked = $true }
+                3 { $UI.NavStartup.IsChecked = $true }
+                4 { $UI.NavTools.IsChecked = $true }
+                5 { $UI.NavUpdate.IsChecked = $true }
+                6 { $UI.NavDash.IsChecked = $true }
+                { $_ -ge 12 -and $script:Jobs.Count -eq 0 } { $sender.Stop(); $Window.Close() }
+                { $_ -ge 40 } { [void]$script:SelfTestErrors.Add('Tempo esgotado esperando tarefas'); $sender.Stop(); $Window.Close() }
+            }
+        })
+        $st.Start()
+    }
+})
+
+$Window.Add_Closing({
+    param($sender, $e)
+    if (-not $script:Restarting -and -not $SelfTest -and (Test-ExclusiveRunning)) {
+        if (-not (Confirm-Action 'Uma tarefa ainda está rodando. Fechar mesmo assim?')) { $e.Cancel = $true; return }
+    }
+    $Global:Sync.Stop = $true
+    $jobTimer.Stop(); $sensorTimer.Stop(); $updateTimer.Stop()
+})
+
+# ------------------------------------------------------------------ abrir
+try {
+    [void]$Window.ShowDialog()
+} catch {
+    Write-HubLog ('Erro fatal: {0}' -f $_.Exception.Message)
+    if (-not $SelfTest) { [System.Windows.MessageBox]::Show("O PC Hub encontrou um erro:`n`n$($_.Exception.Message)`n`nDetalhes no log: $HubLogFile", 'PC Hub', 'OK', 'Error') | Out-Null }
+    if ($SelfTest) { [void]$script:SelfTestErrors.Add($_.Exception.ToString()) }
+}
+
+$Global:Sync.Stop = $true
+if ($SelfTest) {
+    $line = $null
+    while ($Global:Sync.Log.TryDequeue([ref]$line)) { Write-Host $line; if ($line -cmatch '\] Erro') { [void]$script:SelfTestErrors.Add($line) } }
+    if ($script:SelfTestErrors.Count -gt 0) {
+        Write-Host 'SELFTEST FALHOU:'
+        $script:SelfTestErrors | ForEach-Object { Write-Host "  $_" }
+        exit 1
+    }
+    Write-Host 'SELFTEST OK'
+    exit 0
+}
+[Environment]::Exit(0)

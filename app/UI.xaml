@@ -1,0 +1,656 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PC Hub" Width="1220" Height="800" MinWidth="1020" MinHeight="660"
+        WindowStartupLocation="CenterScreen"
+        Background="#0E1014" Foreground="#E7EAF0"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+
+  <Window.Resources>
+    <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+    <!-- ===== Cartão ===== -->
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="#171A22"/>
+      <Setter Property="BorderBrush" Value="#232834"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="14"/>
+      <Setter Property="Padding" Value="20"/>
+    </Style>
+
+    <!-- ===== Textos ===== -->
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#8C95A8"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="PageTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="26"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#F2F4F8"/>
+    </Style>
+    <Style x:Key="PageSub" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#8C95A8"/>
+      <Setter Property="Margin" Value="0,4,0,0"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Metric" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="19"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#E7EAF0"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+    </Style>
+
+    <!-- ===== Botões ===== -->
+    <Style x:Key="Btn" TargetType="Button">
+      <Setter Property="Background" Value="#232836"/>
+      <Setter Property="BorderBrush" Value="#30364A"/>
+      <Setter Property="Foreground" Value="#E7EAF0"/>
+      <Setter Property="Padding" Value="16,9"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9"/>
+              <Border x:Name="ov" Background="#FFFFFF" Opacity="0" CornerRadius="9"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ov" Property="Opacity" Value="0.07"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="ov" Property="Opacity" Value="0.14"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="BtnAccent" TargetType="Button" BasedOn="{StaticResource Btn}">
+      <Setter Property="Background" Value="#7C6CFF"/>
+      <Setter Property="BorderBrush" Value="#8F81FF"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="BtnSmall" TargetType="Button" BasedOn="{StaticResource Btn}">
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style x:Key="ToolBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
+      <Setter Property="Background" Value="#171A22"/>
+      <Setter Property="BorderBrush" Value="#232834"/>
+      <Setter Property="Padding" Value="16,14"/>
+      <Setter Property="FontWeight" Value="Normal"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+
+    <!-- ===== Navegação ===== -->
+    <Style x:Key="NavButton" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#8C95A8"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Margin" Value="0,2"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid>
+              <Border x:Name="bd" Background="Transparent" CornerRadius="9" Padding="12,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="30"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="{StaticResource Icons}" FontSize="16" VerticalAlignment="Center"/>
+                  <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+              <Border x:Name="ind" Width="3" Height="18" CornerRadius="2" Background="#7C6CFF" HorizontalAlignment="Left" Visibility="Collapsed"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#1B1F29"/>
+                <Setter Property="Foreground" Value="#E7EAF0"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#222739"/>
+                <Setter TargetName="ind" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="#F2F4F8"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ===== Interruptor (liga/desliga) ===== -->
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Width="46" Height="26" Background="Transparent">
+              <Border x:Name="track" CornerRadius="13" Background="#262B38" BorderBrush="#3A4155" BorderThickness="1"/>
+              <Ellipse x:Name="knob" Width="18" Height="18" Fill="#9AA3B8" HorizontalAlignment="Left" Margin="4,0,0,0"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="track" Property="Background" Value="#7C6CFF"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="#8F81FF"/>
+                <Setter TargetName="knob" Property="Fill" Value="White"/>
+                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+                <Setter TargetName="knob" Property="Margin" Value="0,0,4,0"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ===== Caixa de seleção ===== -->
+    <Style x:Key="Check" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#E7EAF0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Border x:Name="box" Width="20" Height="20" CornerRadius="6" BorderThickness="1.5" BorderBrush="#4A5268" Background="Transparent" VerticalAlignment="Top" Margin="0,1,0,0">
+                <TextBlock x:Name="mark" Text="&#xE73E;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+              </Border>
+              <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="box" Property="Background" Value="#7C6CFF"/>
+                <Setter TargetName="box" Property="BorderBrush" Value="#7C6CFF"/>
+                <Setter TargetName="mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ===== Barra de progresso ===== -->
+    <Style TargetType="ProgressBar">
+      <Setter Property="Height" Value="6"/>
+      <Setter Property="Foreground" Value="#7C6CFF"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid>
+              <Border x:Name="PART_Track" CornerRadius="3" Background="#262B38"/>
+              <Border x:Name="PART_Indicator" CornerRadius="3" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ===== Barra de rolagem fina ===== -->
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border CornerRadius="4" Background="#343A4C"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="MinWidth" Value="10"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" Margin="2"/></Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="Orientation" Value="Horizontal">
+          <Setter Property="Width" Value="Auto"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="Height" Value="10"/>
+          <Setter Property="MinHeight" Value="10"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="ScrollBar">
+                <Grid Background="Transparent">
+                  <Track x:Name="PART_Track" IsDirectionReversed="False">
+                    <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" Margin="2"/></Track.Thumb>
+                  </Track>
+                </Grid>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <LinearGradientBrush x:Key="CpuFillBrush" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Color="#557C6CFF" Offset="0"/>
+      <GradientStop Color="#007C6CFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GpuFillBrush" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Color="#5534D399" Offset="0"/>
+      <GradientStop Color="#0034D399" Offset="1"/>
+    </LinearGradientBrush>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="230"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <!-- =================================================== MENU LATERAL -->
+    <Border Background="#12151B" BorderBrush="#1E222C" BorderThickness="0,0,1,0">
+      <DockPanel Margin="14,20,14,16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,26">
+          <Border Width="38" Height="38" CornerRadius="11" Background="#7C6CFF">
+            <TextBlock Text="&#xE945;" FontFamily="{StaticResource Icons}" FontSize="19" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="PC Hub" FontSize="17" FontWeight="SemiBold" Foreground="#F2F4F8"/>
+            <TextBlock x:Name="TxtVersion" Text="v1.0.0" Foreground="#6B7488" FontSize="11"/>
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="8,0,0,0">
+          <TextBlock x:Name="SideCpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="SideGpu" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+          <TextBlock x:Name="SideOs" Text="" Foreground="#6B7488" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <StackPanel>
+          <RadioButton x:Name="NavDash" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE80F;" Content="Painel" IsChecked="True"/>
+          <RadioButton x:Name="NavClean" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE74D;" Content="Limpeza"/>
+          <RadioButton x:Name="NavTweaks" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE945;" Content="Otimizações"/>
+          <RadioButton x:Name="NavStartup" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE7E8;" Content="Inicialização"/>
+          <RadioButton x:Name="NavTools" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE90F;" Content="Ferramentas"/>
+          <RadioButton x:Name="NavUpdate" GroupName="nav" Style="{StaticResource NavButton}" Tag="&#xE895;" Content="Atualização"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- =================================================== CONTEÚDO -->
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <!-- Aviso de atualização -->
+      <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#221E45" BorderBrush="#3B3478" BorderThickness="0,0,0,1" Padding="28,10">
+        <DockPanel>
+          <Button x:Name="BtnBannerUpdate" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}" Padding="14,6" Content="Atualizar agora"/>
+          <TextBlock Text="&#xE895;" FontFamily="{StaticResource Icons}" Foreground="#B9AFFF" VerticalAlignment="Center" Margin="0,0,10,0"/>
+          <TextBlock x:Name="TxtBanner" Text="Nova versão disponível" Foreground="#DCD6FF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </Border>
+
+      <TabControl x:Name="Pages" Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0">
+        <TabControl.Template>
+          <ControlTemplate TargetType="TabControl">
+            <ContentPresenter ContentSource="SelectedContent"/>
+          </ControlTemplate>
+        </TabControl.Template>
+
+        <!-- ================================================= PAINEL -->
+        <TabItem>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="32,26,32,32">
+              <DockPanel Margin="0,0,0,22">
+                <Button x:Name="BtnQuick" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}" Padding="20,12" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE945;" FontFamily="{StaticResource Icons}" FontSize="15" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="Otimização rápida" FontSize="14"/>
+                  </StackPanel>
+                </Button>
+                <StackPanel>
+                  <TextBlock Text="Painel" Style="{StaticResource PageTitle}"/>
+                  <TextBlock x:Name="TxtSysLine" Text="Lendo o hardware..." Style="{StaticResource PageSub}"/>
+                </StackPanel>
+              </DockPanel>
+
+              <!-- CPU e GPU -->
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="16"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Style="{StaticResource Card}">
+                  <Grid>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="78"/>
+                      <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel>
+                      <TextBlock x:Name="CpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
+                      <TextBlock Text="PROCESSADOR" Style="{StaticResource Label}"/>
+                    </DockPanel>
+                    <Grid Grid.Row="1" Margin="0,10,0,0">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="CpuTemp" Text="--" FontSize="46" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                        <StackPanel Margin="6,10,0,0">
+                          <TextBlock Text="°C" FontSize="16" Foreground="#8C95A8"/>
+                          <TextBlock x:Name="CpuTempState" Text="" FontSize="11" Foreground="#8C95A8" Margin="0,4,0,0"/>
+                        </StackPanel>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Margin="18,8,0,0">
+                        <TextBlock Text="Uso" Foreground="#8C95A8" FontSize="12"/>
+                        <TextBlock x:Name="CpuLoad" Text="--%" Style="{StaticResource Metric}"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="3" Margin="22,8,0,0">
+                        <TextBlock Text="Consumo" Foreground="#8C95A8" FontSize="12"/>
+                        <TextBlock x:Name="CpuPower" Text="-- W" Style="{StaticResource Metric}"/>
+                      </StackPanel>
+                    </Grid>
+                    <Canvas x:Name="CpuGraph" Grid.Row="2" Margin="0,12,0,0" ClipToBounds="True" Background="Transparent">
+                      <Polygon x:Name="CpuFill" Fill="{StaticResource CpuFillBrush}"/>
+                      <Polyline x:Name="CpuLine" Stroke="#7C6CFF" StrokeThickness="2" StrokeLineJoin="Round"/>
+                    </Canvas>
+                    <DockPanel Grid.Row="3" Margin="0,10,0,0">
+                      <Button x:Name="BtnCpuSensor" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Ativar sensor" Visibility="Collapsed"/>
+                      <TextBlock x:Name="CpuSensorInfo" Text="" Foreground="#6B7488" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                  </Grid>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource Card}">
+                  <Grid>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="78"/>
+                      <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel>
+                      <TextBlock x:Name="GpuName" DockPanel.Dock="Right" Text="" Foreground="#6B7488" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
+                      <TextBlock Text="PLACA DE VÍDEO" Style="{StaticResource Label}"/>
+                    </DockPanel>
+                    <Grid Grid.Row="1" Margin="0,10,0,0">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="GpuTemp" Text="--" FontSize="46" FontWeight="SemiBold" Foreground="#E7EAF0"/>
+                        <StackPanel Margin="6,10,0,0">
+                          <TextBlock Text="°C" FontSize="16" Foreground="#8C95A8"/>
+                          <TextBlock x:Name="GpuTempState" Text="" FontSize="11" Foreground="#8C95A8" Margin="0,4,0,0"/>
+                        </StackPanel>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Margin="18,8,0,0">
+                        <TextBlock Text="Uso" Foreground="#8C95A8" FontSize="12"/>
+                        <TextBlock x:Name="GpuLoad" Text="--%" Style="{StaticResource Metric}"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="3" Margin="22,8,0,0">
+                        <TextBlock Text="Consumo" Foreground="#8C95A8" FontSize="12"/>
+                        <TextBlock x:Name="GpuPower" Text="-- W" Style="{StaticResource Metric}"/>
+                      </StackPanel>
+                    </Grid>
+                    <Canvas x:Name="GpuGraph" Grid.Row="2" Margin="0,12,0,0" ClipToBounds="True" Background="Transparent">
+                      <Polygon x:Name="GpuFill" Fill="{StaticResource GpuFillBrush}"/>
+                      <Polyline x:Name="GpuLine" Stroke="#34D399" StrokeThickness="2" StrokeLineJoin="Round"/>
+                    </Canvas>
+                    <TextBlock x:Name="GpuExtra" Grid.Row="3" Margin="0,10,0,0" Text="" Foreground="#6B7488" FontSize="12" TextWrapping="Wrap"/>
+                  </Grid>
+                </Border>
+              </Grid>
+
+              <!-- RAM, disco, sistema -->
+              <Grid Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="16"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="16"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <TextBlock Text="MEMÓRIA RAM" Style="{StaticResource Label}"/>
+                    <TextBlock x:Name="RamText" Text="--" FontSize="22" FontWeight="SemiBold" Margin="0,8,0,10"/>
+                    <ProgressBar x:Name="RamBar" Minimum="0" Maximum="100" Value="0"/>
+                    <TextBlock x:Name="RamSub" Text="" Foreground="#6B7488" FontSize="12" Margin="0,8,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource Card}">
+                  <StackPanel>
+                    <TextBlock x:Name="DiskLabel" Text="DISCO C:" Style="{StaticResource Label}"/>
+                    <TextBlock x:Name="DiskText" Text="--" FontSize="22" FontWeight="SemiBold" Margin="0,8,0,10"/>
+                    <ProgressBar x:Name="DiskBar" Minimum="0" Maximum="100" Value="0"/>
+                    <TextBlock x:Name="DiskSub" Text="" Foreground="#6B7488" FontSize="12" Margin="0,8,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="4" Style="{StaticResource Card}">
+                  <StackPanel>
+                    <TextBlock Text="LIMPEZA NESTA SESSÃO" Style="{StaticResource Label}"/>
+                    <TextBlock x:Name="FreedText" Text="0 B" FontSize="22" FontWeight="SemiBold" Margin="0,8,0,10"/>
+                    <TextBlock x:Name="FreedSub" Text="Use a Otimização rápida ou a aba Limpeza." Foreground="#6B7488" FontSize="12" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+
+              <!-- Saúde -->
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                  <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="BtnHealth" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Verificar de novo"/>
+                    <StackPanel>
+                      <TextBlock Text="Saúde do sistema" FontSize="16" FontWeight="SemiBold"/>
+                      <TextBlock Text="O que está certo e o que dá para melhorar no seu PC." Foreground="#8C95A8" Margin="0,3,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+                  <StackPanel x:Name="HealthList">
+                    <TextBlock Text="Verificando..." Foreground="#6B7488" Margin="0,12,0,0"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <!-- ================================================= LIMPEZA -->
+        <TabItem>
+          <Grid Margin="32,26,32,24">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,18">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BtnAnalyze" Style="{StaticResource Btn}" Content="Analisar" Margin="0,0,10,0"/>
+                <Button x:Name="BtnClean" Style="{StaticResource BtnAccent}" Content="Limpar selecionados"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="Limpeza" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Apaga cache e arquivos temporários. Nunca mexe em documentos, fotos, jogos, senhas ou na pasta Downloads." Style="{StaticResource PageSub}"/>
+              </StackPanel>
+            </DockPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="CleanList" Margin="0,0,6,0"/>
+            </ScrollViewer>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,14,0,0" Padding="20,14">
+              <DockPanel>
+                <TextBlock x:Name="CleanTotal" DockPanel.Dock="Right" Text="—" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="Selecionado para limpar" Foreground="#8C95A8" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+          </Grid>
+        </TabItem>
+
+        <!-- ================================================= OTIMIZAÇÕES -->
+        <TabItem>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="32,26,32,32">
+              <DockPanel Margin="0,0,0,18">
+                <Button x:Name="BtnApplyRecommended" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}" Content="Aplicar recomendadas" VerticalAlignment="Center"/>
+                <StackPanel>
+                  <TextBlock Text="Otimizações" Style="{StaticResource PageTitle}"/>
+                  <TextBlock Text="Cada ajuste liga e desliga no interruptor e guarda o valor original para desfazer. Antes da primeira mudança é criado um ponto de restauração." Style="{StaticResource PageSub}"/>
+                </StackPanel>
+              </DockPanel>
+              <StackPanel x:Name="TweakList"/>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <!-- ================================================= INICIALIZAÇÃO -->
+        <TabItem>
+          <Grid Margin="32,26,32,24">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,18">
+              <Button x:Name="BtnStartupRefresh" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Atualizar lista" VerticalAlignment="Center"/>
+              <StackPanel>
+                <TextBlock Text="Inicialização" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Programas que abrem junto com o Windows. Desligar aqui é o mesmo que no Gerenciador de Tarefas e vale no próximo reinício. Menos coisa abrindo = boot mais rápido e mais RAM livre." Style="{StaticResource PageSub}"/>
+              </StackPanel>
+            </DockPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="StartupList" Margin="0,0,6,0"/>
+            </ScrollViewer>
+          </Grid>
+        </TabItem>
+
+        <!-- ================================================= FERRAMENTAS -->
+        <TabItem>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="32,26,32,32">
+              <TextBlock Text="Ferramentas" Style="{StaticResource PageTitle}"/>
+              <TextBlock Text="Atalhos para manutenção e reparo." Style="{StaticResource PageSub}" Margin="0,4,0,18"/>
+
+              <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnSensorRemove" Style="{StaticResource Btn}" Content="Remover" Margin="0,0,10,0"/>
+                    <Button x:Name="BtnSensorInstall" Style="{StaticResource BtnAccent}" Content="Instalar sensor"/>
+                  </StackPanel>
+                  <StackPanel Margin="0,0,20,0">
+                    <TextBlock Text="Sensor de temperatura da CPU" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock Text="O Windows não mostra a temperatura do Ryzen sem um driver. O PC Hub usa o LibreHardwareMonitor (código aberto) com o driver assinado PawnIO, o mesmo usado pelo FanControl e pelo OpenRGB." Foreground="#8C95A8" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="SensorStatus" Text="" Foreground="#B9AFFF" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+
+              <UniformGrid x:Name="ToolGrid" Columns="3"/>
+
+              <Border Style="{StaticResource Card}" Margin="0,6,0,0">
+                <StackPanel>
+                  <DockPanel Margin="0,0,0,10">
+                    <Button x:Name="BtnOpenLog" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Abrir arquivo de log"/>
+                    <TextBlock Text="Registro de atividades" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <TextBox x:Name="LogBox" Height="220" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                           Background="#101319" Foreground="#AEB6C8" BorderBrush="#232834" BorderThickness="1" Padding="10"
+                           FontFamily="Cascadia Mono, Consolas" FontSize="12"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+
+        <!-- ================================================= ATUALIZAÇÃO -->
+        <TabItem>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="32,26,32,32">
+              <TextBlock Text="Atualização" Style="{StaticResource PageTitle}"/>
+              <TextBlock Text="O PC Hub se atualiza sozinho a partir do repositório no GitHub: cada mudança publicada lá chega aqui ao abrir o app (ou pelo aviso no topo, se ele já estiver aberto)." Style="{StaticResource PageSub}" Margin="0,4,0,18"/>
+
+              <Border Style="{StaticResource Card}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="VERSÃO INSTALADA" Style="{StaticResource Label}"/>
+                    <TextBlock x:Name="TxtUpdVersion" Text="--" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="TxtUpdMessage" Text="" Foreground="#AEB6C8" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="TxtUpdStatus" Text="" Foreground="#B9AFFF" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <Button x:Name="BtnCheckUpdate" Style="{StaticResource Btn}" Content="Verificar agora" Margin="0,0,0,8"/>
+                    <Button x:Name="BtnApplyUpdate" Style="{StaticResource BtnAccent}" Content="Atualizar e reabrir" IsEnabled="False"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                  <TextBlock Text="Preferências" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                  <DockPanel Margin="0,0,0,14">
+                    <CheckBox x:Name="ChkAutoUpdate" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                    <StackPanel Margin="0,0,20,0">
+                      <TextBlock Text="Atualizar ao abrir" FontWeight="SemiBold"/>
+                      <TextBlock Text="Procura e instala a versão nova antes de abrir a janela." Foreground="#8C95A8" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+                  <DockPanel>
+                    <CheckBox x:Name="ChkRestorePoint" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                    <StackPanel Margin="0,0,20,0">
+                      <TextBlock Text="Ponto de restauração antes de otimizar" FontWeight="SemiBold"/>
+                      <TextBlock Text="Cria um por sessão, antes da primeira mudança. Liga a Proteção do Sistema no C: se estiver desligada." Foreground="#8C95A8" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                  <DockPanel Margin="0,0,0,8">
+                    <Button x:Name="BtnOpenRepo" DockPanel.Dock="Right" Style="{StaticResource BtnSmall}" Content="Abrir no GitHub"/>
+                    <TextBlock Text="Histórico de versões" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <StackPanel x:Name="ChangelogList">
+                    <TextBlock Text="Carregando..." Foreground="#6B7488" Margin="0,8,0,0"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+      </TabControl>
+
+      <!-- Barra de status -->
+      <Border Grid.Row="2" Background="#12151B" BorderBrush="#1E222C" BorderThickness="0,1,0,0" Padding="28,8">
+        <DockPanel>
+          <TextBlock x:Name="TxtBusy" DockPanel.Dock="Right" Text="" Foreground="#B9AFFF" FontSize="12"/>
+          <TextBlock x:Name="TxtStatus" Text="Pronto." Foreground="#8C95A8" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,20,0"/>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
