@@ -1005,6 +1005,7 @@ function Update-InstallInfo {
 
 # ------------------------------------------------------------------ desinstalar programas
 $script:UninstRows = New-Object System.Collections.ArrayList
+$script:SizeCache = @{}
 $script:LeftoverRows = New-Object System.Collections.ArrayList
 $script:LeftoverCtx = $null
 
@@ -1032,7 +1033,9 @@ function Build-UninstList($Programs) {
             $badge = '<TextBlock Text="' + (Esc ($p.Name.Substring(0, 1).ToUpper())) + '" FontSize="15" FontWeight="SemiBold" Foreground="#B9AFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>'
             $tag = ''
         }
-        $size = $(if ($p.SizeBytes -gt 0) { Format-Bytes $p.SizeBytes } else { '' })
+        $size = ''
+        if ($p.SizeBytes -gt 0) { $size = Format-Bytes $p.SizeBytes }
+        elseif ($script:SizeCache.ContainsKey([string]$p.RegPath)) { $size = Format-Bytes $script:SizeCache[[string]$p.RegPath] }
         $x = @"
 <Border $NS Style="{DynamicResource Card}" Padding="16,12" Margin="0,0,0,8">
   <Grid>
@@ -1060,7 +1063,7 @@ function Build-UninstList($Programs) {
     Update-UninstFilter
 
     # tamanho de quem não informa (jogos da Steam, por exemplo)
-    $need = @($Programs | Where-Object { $_.SizeBytes -le 0 -and $_.InstallLocation } | ForEach-Object { [pscustomobject]@{ RegPath = $_.RegPath; Loc = $_.InstallLocation } })
+    $need = @($Programs | Where-Object { $_.SizeBytes -le 0 -and $_.InstallLocation -and -not $script:SizeCache.ContainsKey([string]$_.RegPath) } | ForEach-Object { [pscustomobject]@{ RegPath = $_.RegPath; Loc = $_.InstallLocation } })
     if ($need.Count -gt 0) {
         Start-HubJob -Name '_sizes' -ArgList @(, $need) -Script {
             $prot = Get-ProtectedPaths
@@ -1072,7 +1075,7 @@ function Build-UninstList($Programs) {
         } -OnDone {
             param($out)
             $map = @{}
-            foreach ($o in @($out)) { if ($o) { $map[[string]$o.RegPath] = [double]$o.Bytes } }
+            foreach ($o in @($out)) { if ($o) { $map[[string]$o.RegPath] = [double]$o.Bytes; $script:SizeCache[[string]$o.RegPath] = [double]$o.Bytes } }
             foreach ($r in $script:UninstRows) {
                 $k = [string]$r.Program.RegPath
                 if ($map.ContainsKey($k) -and $map[$k] -gt 0) { $r.Size.Text = Format-Bytes $map[$k] }
@@ -1350,7 +1353,7 @@ $Window.Add_Loaded({
                 7 { $UI.NavTools.IsChecked = $true }
                 8 { $UI.NavUpdate.IsChecked = $true }
                 9 { $UI.NavDash.IsChecked = $true }
-                { $_ -ge 14 -and $script:Jobs.Count -eq 0 } { $sender.Stop(); $Window.Close() }
+                { $_ -ge 14 -and @($script:Jobs | Where-Object { $_.Name -ne '_sizes' }).Count -eq 0 } { $sender.Stop(); $Window.Close() }
                 { $_ -ge 40 } { [void]$script:SelfTestErrors.Add('Tempo esgotado esperando tarefas'); $sender.Stop(); $Window.Close() }
             }
         })

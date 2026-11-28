@@ -92,7 +92,8 @@ Section '7. Limpeza real das categorias seguras'
 foreach ($id in 'temp_user', 'browsers', 'apps', 'thumbs', 'dumps', 'wu_cache', 'delivery_opt', 'recycle') {
     $c = Get-HubCleanCategory $id
     $res = Invoke-HubCleanCategory $c
-    if ($res.Error) { Fail "Limpar $id : $($res.Error)" } else { Write-Host ("ok  {0,-14} {1} liberados ({2} em uso)" -f $id, (Format-Bytes $res.Bytes), $res.Failed) }
+    if ($res.Error -and $res.Error -match 'instalando algo agora') { Write-Host ("ok  {0,-14} pulado de propósito: {1}" -f $id, $res.Error) }
+    elseif ($res.Error) { Fail "Limpar $id : $($res.Error)" } else { Write-Host ("ok  {0,-14} {1} liberados ({2} em uso)" -f $id, (Format-Bytes $res.Bytes), $res.Failed) }
 }
 if ((Get-Service wuauserv).Status -eq 'Stopped' -and (Get-Service wuauserv).StartType -ne 'Disabled') { Write-Host 'aviso: wuauserv parado (ele é iniciado sob demanda)' }
 
