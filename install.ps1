@@ -57,5 +57,6 @@ foreach ($lnkPath in $targets) {
 
 Write-Host ('  Instalado em {0}' -f $Root) -ForegroundColor Green
 Write-Host '  Atalho "PC Hub" criado na Area de Trabalho e no menu Iniciar.' -ForegroundColor Green
+if ($env:PCHUB_NO_LAUNCH) { return }
 Write-Host '  Abrindo (o Windows vai pedir permissao de administrador)...' -ForegroundColor Gray
 Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $launcher), '-NoUpdate')

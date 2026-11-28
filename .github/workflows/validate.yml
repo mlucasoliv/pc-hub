@@ -15,3 +15,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./tests/Validate.ps1
+      - name: Instalador (o mesmo comando que vai no PC)
+        shell: powershell
+        env:
+          PCHUB_NO_LAUNCH: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
+          $root = Join-Path $env:LOCALAPPDATA 'PCHub'
+          foreach ($f in 'app\PCHub.ps1', 'app\Launcher.ps1', 'app\UI.xaml', 'app\pchub.ico', 'data\state.json') {
+            if (-not (Test-Path (Join-Path $root $f))) { throw "faltou $f" }
+          }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Hub.lnk'
+          if (-not (Test-Path $lnk)) { throw 'atalho nao foi criado' }
+          $state = Get-Content (Join-Path $root 'data\state.json') -Raw | ConvertFrom-Json
+          Write-Host "instalado: $($state.sha) - $($state.message)"
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-File',"`"$root\app\PCHub.ps1`"",'-SelfTest') -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw 'a copia instalada nao abriu' }
+          Write-Host 'instalador ok'
