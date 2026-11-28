@@ -17,7 +17,7 @@ Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 | ForEach-Object {
 }
 
 Section '2. Codificação'
-foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Include *.ps1, *.xaml, *.cs) {
+foreach ($f in (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { @('.ps1', '.xaml', '.cs') -contains $_.Extension -and $_.FullName -notmatch '\\\.git\\' })) {
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     $nonAscii = @($bytes | Where-Object { $_ -gt 127 }).Count -gt 0
